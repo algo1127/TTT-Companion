@@ -20,20 +20,14 @@ object DeviceUtils {
                      board.contains("apq") || 
                      board.contains("sm") // e.g., sm8650 for Gen 3
 
-        // Basic check for architecture - GenieX is arm64 only
         val isArm64 = Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a")
 
         return isQcom && isArm64
     }
-    
-    fun isGenieXAvailable(): Boolean {
-        return try {
-            Class.forName("com.geniex.sdk.LlmWrapper")
-            true
-        } catch (e: ClassNotFoundException) {
-            false
-        } catch (e: Exception) {
-            false
-        }
+
+    fun isMnnSupported(): Boolean {
+        return Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a") ||
+               Build.SUPPORTED_32_BIT_ABIS.contains("armeabi-v7a") ||
+               Build.SUPPORTED_64_BIT_ABIS.contains("x86_64")
     }
 }

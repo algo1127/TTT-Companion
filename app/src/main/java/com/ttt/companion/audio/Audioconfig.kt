@@ -145,5 +145,5 @@ object AudioConfig {
     const val VOICE_SAMPLE_FILE  = "voice_reference.wav"
 }
 
-/** A file that needs to be downloaded: (local filename, remote URL, optional sha256). */
-data class DownloadFile(val filename: String, val url: String, val sha256: String? = null)
+/** A file that needs to be downloaded: (local filename, remote URL, optional fallback URL, optional sha256). */
+data class DownloadFile(val filename: String, val url: String, val fallbackUrl: String? = null, val sha256: String? = null)

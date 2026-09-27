@@ -14,12 +14,25 @@ android {
         minSdk = 27
         targetSdk = 36
         versionCode = 5
-        versionName = "2026-09-21P"
+        versionName = "2026-09-25A"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            abiFilters += listOf("arm64-v8a")
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags("-std=c++17")
+                arguments("-DANDROID_STL=c++_shared")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
 
@@ -85,10 +98,10 @@ dependencies {
     // Other
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.0")
-    implementation("io.github.ljcamargo:llamacpp-kotlin:0.4.0")
+    implementation("com.alibaba.android:mnn:0.0.8")
+
     implementation("com.github.k2-fsa:sherpa-onnx:v1.13.0")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("com.qualcomm.qti:geniex-android:0.4.0")
 
 
 

@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
+import com.k2fsa.sherpa.onnx.GeneratedAudio
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
@@ -22,6 +23,7 @@ class TtsService(private val context: Context) {
     private val TAG = "TtsService"
 
     private var tts: OfflineTts? = null
+    private val ttsLock = Any()
     private var currentTrack: AudioTrack? = null
     private var stopFlag = false
 
@@ -69,11 +71,20 @@ class TtsService(private val context: Context) {
                 }
             }
 
-            // Extract espeak-ng-data if not already present
-            if (!dataDir.exists()) {
-                Log.d(TAG, "Extracting espeak-ng-data.tar.bz2...")
-                untar(dataTarFile, modelDir)
+            // Ensure espeak-ng-data directory and phontab exist
+            val actualDataDir = when {
+                File(dataDir, "phontab").exists() -> dataDir
+                File(dataDir, "espeak-ng-data/phontab").exists() -> File(dataDir, "espeak-ng-data")
+                else -> {
+                    Log.d(TAG, "Extracting or re-extracting espeak-ng-data.tar.bz2...")
+                    dataDir.deleteRecursively()
+                    untar(dataTarFile, modelDir)
+                    if (File(dataDir, "phontab").exists()) dataDir 
+                    else if (File(dataDir, "espeak-ng-data/phontab").exists()) File(dataDir, "espeak-ng-data")
+                    else dataDir
+                }
             }
+            Log.d(TAG, "Using espeak-ng-data dir: ${actualDataDir.absolutePath}")
 
             // Handle Voice Blending if requested
             var activeVoicesPath = voicesFile.absolutePath
@@ -91,12 +102,15 @@ class TtsService(private val context: Context) {
             }
 
             // Map language to lexicon
-            val lexiconFile = when (lang.lowercase()) {
-                "en-us" -> File(modelDir, AudioConfig.TTS_LEXICON_EN_US)
-                "en-gb" -> File(modelDir, AudioConfig.TTS_LEXICON_EN_GB)
-                "zh"    -> File(modelDir, AudioConfig.TTS_LEXICON_ZH)
-                else    -> null
+            val lexiconFile = when (lang.lowercase().replace("_", "-")) {
+                "en-us", "en" -> File(modelDir, AudioConfig.TTS_LEXICON_EN_US)
+                "en-gb"       -> File(modelDir, AudioConfig.TTS_LEXICON_EN_GB)
+                "zh"          -> File(modelDir, AudioConfig.TTS_LEXICON_ZH)
+                else          -> File(modelDir, AudioConfig.TTS_LEXICON_EN_US)
             }
+            val validLexiconPath = if (lexiconFile.exists() && lexiconFile.length() > 0L) {
+                lexiconFile.absolutePath
+            } else ""
 
             val config = OfflineTtsConfig(
                 model = OfflineTtsModelConfig(
@@ -104,18 +118,21 @@ class TtsService(private val context: Context) {
                         model = modelFile.absolutePath,
                         voices = activeVoicesPath,
                         tokens = tokensFile.absolutePath,
-                        dataDir = dataDir.absolutePath,
-                        lexicon = lexiconFile?.absolutePath ?: "",
+                        dataDir = actualDataDir.absolutePath,
+                        lexicon = validLexiconPath,
                         lang = lang
                     ),
-                    numThreads = 6,
+                    numThreads = 2,
                     debug      = false,
                     provider   = "cpu"
                 ),
                 maxNumSentences = 1
             )
 
-            tts = OfflineTts(null, config)
+            synchronized(ttsLock) {
+                tts?.free()
+                tts = OfflineTts(null, config)
+            }
             Log.i(TAG, "Kokoro TTS loaded successfully")
 
             LoadState.Ready
@@ -127,15 +144,14 @@ class TtsService(private val context: Context) {
 
     private fun createBlendedVoices(source: File, target: File, blend: BlendConfig) {
         val originalBytes = source.readBytes()
-        // Kokoro v0.19 has 51 speakers (0 to 50).
         val speakerCount = 51 
         val vectorSize = originalBytes.size / speakerCount 
         
         Log.d(TAG, "Blending. File size: ${originalBytes.size}, Speakers: $speakerCount, Vector: $vectorSize bytes")
 
-        val offsetA = blend.voiceASid * vectorSize
-        val offsetB = blend.voiceBSid * vectorSize
-        val offsetTarget = blend.customSid * vectorSize 
+        val offsetA = blend.voiceASid.coerceIn(0, speakerCount - 1) * vectorSize
+        val offsetB = blend.voiceBSid.coerceIn(0, speakerCount - 1) * vectorSize
+        val offsetTarget = blend.customSid.coerceIn(0, speakerCount - 1) * vectorSize 
         
         if (offsetA + vectorSize > originalBytes.size || 
             offsetB + vectorSize > originalBytes.size ||
@@ -192,17 +208,38 @@ class TtsService(private val context: Context) {
         }
     }
 
+    private fun sanitizeText(input: String): String {
+        val out = java.lang.StringBuilder()
+        for (i in 0 until input.length) {
+            val c = input[i]
+            val code = c.code
+            if ((code in 97..122) || (code in 65..90) || (code in 48..57) || code == 32 || code == 46 || code == 44 || code == 63 || code == 33 || code == 39) {
+                out.append(c)
+            }
+        }
+        return out.toString().trim()
+    }
+
     suspend fun speak(text: String, voiceId: Int = 0, speed: Float = 1.0f, pitch: Float = 1.0f) = withContext(Dispatchers.IO) {
         val engine = tts ?: run {
             Log.e(TAG, "speak() called before init()")
             return@withContext
         }
 
+        val cleanText = sanitizeText(text)
+        if (cleanText.isEmpty()) return@withContext
+
+        val validVoiceId = voiceId.coerceIn(0, 50)
+
         try {
             stopFlag = false
-            Log.d(TAG, "Generating TTS for: \"$text\" (voice=$voiceId, speed=$speed, pitch=$pitch)")
-            val audio = engine.generate(text = text, sid = voiceId, speed = speed)
+            Log.d(TAG, "Generating TTS for: \"$cleanText\" (voice=$validVoiceId, speed=$speed, pitch=$pitch)")
             
+            val audio: GeneratedAudio? = synchronized(ttsLock) {
+                if (tts == null) null else engine.generate(text = cleanText, sid = validVoiceId, speed = speed)
+            }
+            if (audio == null) return@withContext
+
             if (stopFlag) {
                 Log.d(TAG, "TTS generation cancelled by user")
                 return@withContext
@@ -218,7 +255,7 @@ class TtsService(private val context: Context) {
     suspend fun enqueue(text: String, voiceId: Int = 0, speed: Float = 1.0f) = withContext(Dispatchers.IO) {
         synchronized(textQueue) {
             textQueue.add(text)
-            currentVoiceId = voiceId
+            currentVoiceId = voiceId.coerceIn(0, 50)
             currentSpeed = speed
         }
         
@@ -239,9 +276,15 @@ class TtsService(private val context: Context) {
                     } ?: break
                     
                     val engine = tts ?: continue
-                    Log.d(TAG, "Synthesizing: \"$text\"")
-                    val audio = engine.generate(text = text, sid = currentVoiceId, speed = currentSpeed)
+                    val cleanText = sanitizeText(text)
+                    if (cleanText.isEmpty()) continue
                     
+                    Log.d(TAG, "Synthesizing: \"$cleanText\"")
+                    val audio: GeneratedAudio? = synchronized(ttsLock) {
+                        if (tts == null) null else engine.generate(text = cleanText, sid = currentVoiceId, speed = currentSpeed)
+                    }
+                    if (audio == null) continue
+
                     synchronized(audioQueue) {
                         audioQueue.add(audio.samples)
                         queueSampleRate = audio.sampleRate
@@ -362,8 +405,10 @@ class TtsService(private val context: Context) {
     }
 
     fun release() {
-        tts?.free()
-        tts = null
+        synchronized(ttsLock) {
+            tts?.free()
+            tts = null
+        }
         Log.d(TAG, "TTS released")
     }
 

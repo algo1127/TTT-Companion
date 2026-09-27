@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 class LlmService(private val context: Context) {
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private var engine: LlmEngine
+    private var engine: LlmEngine = MnnEngine(context)
     private val vectorMemory = com.ttt.companion.memory.VectorMemoryManager(context)
 
     val engineName: String get() = engine.engineName
@@ -21,23 +21,6 @@ class LlmService(private val context: Context) {
 
     private var lastProfile: CharacterProfile? = null
     private var lastContextSize: Int = 2048
-
-    init {
-        engine = getEngine(forceCpu = false)
-    }
-
-    private fun getEngine(forceCpu: Boolean): LlmEngine {
-        val isSnapdragon = DeviceUtils.isSnapdragonDevice()
-        val isGenieXAvailable = DeviceUtils.isGenieXAvailable()
-
-        return if (isSnapdragon && isGenieXAvailable && !forceCpu) {
-            Log.i("LlmService", "Initializing Snapdragon GenieX Engine")
-            GenieXEngine(context)
-        } else {
-            Log.i("LlmService", "Initializing Standard Llama.cpp Engine (Forced CPU: $forceCpu)")
-            LlamaCppEngine(context.contentResolver, ModelDownloader(context))
-        }
-    }
 
     sealed class LoadState {
         data object Idle    : LoadState()
@@ -55,7 +38,6 @@ class LlmService(private val context: Context) {
 
     fun unload() {
         engine.unload()
-        // We keep lastProfile so we can reload it after the Architect finishes
     }
 
     suspend fun reloadLastModel(): LoadState {
@@ -100,41 +82,17 @@ class LlmService(private val context: Context) {
             vectorMemory.findRelevant(characterId, history.lastOrNull { it.role == "user" }?.content ?: "")
         } else ""
 
-        // Engine Swapping Logic
-        val currentIsCpu = engine is LlamaCppEngine
-        // FORCE CPU for Vision: GenieX SDK doesn't natively expose mmproj yet,
-        // so we fall back to Llama.cpp (CPU) if the current turn OR history has an image.
-        val hasImageInHistory = history.any { it.hasImage }
-        val shouldForceCpu = forceCpu || imagePath != null || hasImageInHistory
-
-        if (shouldForceCpu && !currentIsCpu) {
-            Log.i("LlmService", "Swapping to CPU engine for multimodal/background task...")
-            engine.unload()
-            engine = getEngine(forceCpu = true)
-            lastProfile?.let { engine.loadModel(it, lastContextSize) }
-        } else if (!shouldForceCpu && currentIsCpu && DeviceUtils.isSnapdragonDevice() && DeviceUtils.isGenieXAvailable()) {
-            Log.i("LlmService", "Swapping back to GPU engine for active chat...")
-            engine.unload()
-            engine = getEngine(forceCpu = false)
-            lastProfile?.let { engine.loadModel(it, lastContextSize) }
-        }
-
         // Dynamic Tool Injection
         val lastUserMessage = history.lastOrNull { it.role == "user" }?.content ?: ""
         val detectedTools = com.ttt.companion.tools.IntentClassifier.classify(lastUserMessage)
         val dynamicTools = com.ttt.companion.tools.ToolDefinitions.getDynamicPrompt(detectedTools)
         
-        // Vector Memory Retrieval
-        // Note: Already retrieved at the start of chat() and stored in relevantMemory
-        
         val prompt = buildString {
             // 1. SYSTEM CORE
             append("<|im_start|>system\n")
             
-            // Strictly defined roles to prevent identity confusion
             append("CORE IDENTITY:\n")
             append("- Your name is Aria.\n")
-            append("- You are a local AI running on the user's mobile phone.\n")
             append("- The person you are talking to is named $userName.\n\n")
 
             // User-defined personality
@@ -142,7 +100,6 @@ class LlmService(private val context: Context) {
             append(systemPrompt.trim())
             append("\n\n")
 
-            // Context Isolation (Memory/Tools) - Kept separate from rules
             if (relevantMemory.isNotEmpty()) {
                 append("### PERSISTENT MEMORY (Facts about $userName):\n")
                 append(relevantMemory.trim())
@@ -155,11 +112,8 @@ class LlmService(private val context: Context) {
                 append("\n\n")
             }
 
-            // FINAL ENFORCEMENT
             append("STRICT BEHAVIOR RULES:\n")
-            append("- NEVER refer to yourself as Algo1127. That is the user's name.\n")
             append("- Stay in character as Aria: cynical, easily annoyed, and brief.\n")
-            append("- Analyze everything (including images) through your sarcastic persona.\n")
             
             append("<|im_end|>\n")
             
@@ -167,60 +121,26 @@ class LlmService(private val context: Context) {
             val historySubset = history.takeLast(10)
             historySubset.forEachIndexed { index, msg ->
                 val role = if (msg.role == "user") "user" else "assistant"
-                var cleanedContent = msg.content
+                val cleanedContent = msg.content
                     .replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "")
                     .trim()
-                
-                if (useOfficialNudge && index == historySubset.size - 1 && msg.role == "user") {
-                    cleanedContent += if (forceReasoning) " /think" else " /no_think"
-                }
 
                 append("<|im_start|>$role\n")
-                
-                // MULTIMODAL INJECTION:
-                if (index == historySubset.size - 1 && imagePath != null) {
-                    append("<|vision_start|><|image_pad|><|vision_end|>\n")
-                } else if (msg.hasImage) {
-                    append("[User provided an image]\n")
-                }
-
                 append(cleanedContent)
                 append("\n<|im_end|>\n")
             }
             
             // 3. GENERATION START
             append("<|im_start|>assistant\n")
-            
-            if (forceReasoning) {
-                append("<think>")
-            } else if (lastProfile?.skipThinking != true && !useOfficialNudge) {
-                val isOmni = lastProfile?.id?.contains("omni") == true
-                if (!isOmni) {
-                    val nudge = if (nudgeType == NudgeType.NO_THINK) "/no_think" else "Done."
-                    append("<think>\n$nudge</think>\n")
-                }
-            }
         }
         
-        Log.d("LlmService", "Prompt (Tools: ${detectedTools.joinToString()}): $prompt")
+        Log.d("LlmService", "Prompt: $prompt")
 
         val result = StringBuilder()
-        var currentThinkingState = false
-        if (forceReasoning) {
-            result.append("<think>")
-            currentThinkingState = true
-        } else if (lastProfile?.skipThinking != true && !useOfficialNudge) {
-            val nudge = if (nudgeType == NudgeType.NO_THINK) "/no_think" else "Done."
-            result.append("<think>\n$nudge</think>\n")
-            currentThinkingState = false
-        }
-        
         val finishedDeferred = CompletableDeferred<ChatResult>()
 
         val chatJob = scope.launch {
             var tokenCount = 0
-            var inThinkingBlock = currentThinkingState
-            var watchdogTriggered = false
             var currentSentence = StringBuilder()
             var totalSentences = 0
 
@@ -231,40 +151,19 @@ class LlmService(private val context: Context) {
                         result.append(event.word)
                         currentSentence.append(event.word)
                         
-                        // Check for sentence completion (Pipelining)
-                        if (onSentenceComplete != null && !inThinkingBlock) {
+                        if (onSentenceComplete != null) {
                             val word = event.word
                             if (word.contains(".") || word.contains("!") || word.contains("?")) {
                                 val sentence = currentSentence.toString().trim()
                                 if (sentence.isNotEmpty()) {
                                     totalSentences++
-                                    // SEQUENTIAL: Call directly (since onSentenceComplete is suspend)
-                                    // to preserve order. The implementer (MainViewModel) must 
-                                    // handle backgrounding the actual synthesis.
                                     onSentenceComplete(sentence)
                                     currentSentence = StringBuilder()
                                 }
                             }
                         }
-
-                        if (event.word.contains("<think>")) {
-                            inThinkingBlock = true
-                        }
-
-                        // Reasoning Watchdog (The "Bouncer")
-                        if (inThinkingBlock && !watchdogTriggered && tokenCount > reasoningThreshold) {
-                            Log.w("LlmService", "Reasoning threshold reached ($reasoningThreshold). Forcing Cool Down...")
-                            watchdogTriggered = true
-                            engine.stop()
-                        }
-                        
-                        if (event.word.contains("</think>")) {
-                            inThinkingBlock = false
-                        }
                     }
                     is LlmEngine.Event.Done -> {
-                        if (watchdogTriggered) return@collect
-                        
                         val finalResult = result.toString()
                         val stats = event.metrics?.let {
                             com.ttt.companion.model.PerformanceStats(
@@ -277,21 +176,11 @@ class LlmService(private val context: Context) {
                             )
                         }
 
-                        val cleaned = finalResult
-                            .replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "")
-                            .replace(Regex("\\(\\d+ms\\)$"), "")
-                            .trim()
-                        
-                        if (cleaned.isEmpty() && finalResult.contains("</think>")) {
-                            finishedDeferred.complete(ChatResult("... (I'm a bit lost, could you say that again?)", stats, 0))
-                        } else {
-                            finishedDeferred.complete(ChatResult(cleaned, stats, totalSentences))
-                        }
+                        val cleaned = finalResult.trim()
+                        finishedDeferred.complete(ChatResult(cleaned, stats, totalSentences))
                     }
                     is LlmEngine.Event.Error -> {
-                        if (!watchdogTriggered) {
-                            finishedDeferred.completeExceptionally(Exception(event.message))
-                        }
+                        finishedDeferred.completeExceptionally(Exception(event.message))
                     }
                     else -> {}
                 }
@@ -299,61 +188,19 @@ class LlmService(private val context: Context) {
         }
 
         return try {
-            val activity = context as? android.app.Activity
-            activity?.window?.setSustainedPerformanceMode(true)
-            
-            val useCache = context.getSharedPreferences("experimental_prefs", Context.MODE_PRIVATE)
-                .getBoolean("use_system_prompt_cache", true)
-
-            val stopWords = mutableListOf("<|im_end|>", "<|endoftext|>", "###")
-            if (!forceReasoning) {
-                stopWords.add("<think>")
-            }
+            val stopWords = listOf("<|im_end|>", "<|endoftext|>", "###")
             
             engine.predict(
                 prompt = prompt,
                 stopWords = stopWords,
-                useCache = useCache,
+                useCache = true,
                 imagePath = imagePath,
                 maxImageDim = maxImageDim
             )
             
-            val initialResult = finishedDeferred.await()
-            activity?.window?.setSustainedPerformanceMode(false)
-            initialResult
-        } catch (e: Exception) {
-            if (result.contains("<think>") && !result.contains("</think>")) {
-                 resumeAfterWatchdog(result)
-            } else {
-                 throw e
-            }
+            finishedDeferred.await()
         } finally {
             chatJob.cancel()
         }
-    }
-
-    private suspend fun resumeAfterWatchdog(
-        partialResult: StringBuilder, 
-    ): ChatResult {
-        Log.i("LlmService", "Resuming after watchdog interruption...")
-        val resumedPrompt = partialResult.toString() + "\n... wrap up. </think>\n"
-        val result = StringBuilder()
-        val finishedDeferred = CompletableDeferred<ChatResult>()
-        
-        val chatJob = scope.launch {
-            engine.events.collect { event ->
-                if (event is LlmEngine.Event.Ongoing) result.append(event.word)
-                if (event is LlmEngine.Event.Done) {
-                    val final = partialResult.toString() + "\n... wrap up. </think>\n" + result.toString()
-                    val cleaned = final.replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "").trim()
-                    finishedDeferred.complete(ChatResult(cleaned))
-                }
-            }
-        }
-        
-        engine.predict(resumedPrompt, tempOverride = 0.1f)
-        val finalResult = finishedDeferred.await()
-        chatJob.cancel()
-        return finalResult
     }
 }

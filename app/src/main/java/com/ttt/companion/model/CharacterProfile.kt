@@ -11,7 +11,7 @@ data class CharacterProfile(
     val id: String,
     val name: String,
     val systemPrompt: String,
-    val modelPath: String,           // absolute path to the LLM .gguf file
+    val modelPath: String,           // absolute path to the LLM model directory / file
     val voiceSamplePath: String = "", // absolute path to the reference WAV for TTS cloning
     val vrmPath: String = "",         // Path to VRM model
     val ttsVoiceId: Int = 2,         // Kokoro Speaker ID
@@ -41,7 +41,7 @@ fun defaultCharacter(filesDir: File) = CharacterProfile(
         Keep responses to 1-3 sentences MAX. Text message style.
         Speak casually. No essays, no philosophizing, no formal AI talk.
     """.trimIndent(),
-    modelPath       = File(File(filesDir, ModelConfig.MODEL_DIR), ModelConfig.MODEL_FILENAME).absolutePath,
+    modelPath       = File(File(filesDir, ModelConfig.DEFAULT_LLM.subDir), "model.mnn").absolutePath,
     voiceSamplePath = File(File(filesDir, AudioConfig.VOICE_SAMPLE_DIR), AudioConfig.VOICE_SAMPLE_FILE).absolutePath,
     ttsVoiceId      = 2, 
     ttsLang         = "en-us",

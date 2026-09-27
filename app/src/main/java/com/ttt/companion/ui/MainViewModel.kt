@@ -391,15 +391,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             copyVoiceSampleIfNeeded()
             _modelState.value = LlmService.LoadState.Loading
             
-            _llmLoadingStatus.value = "Attempting to load model from GGUF..."
+            _llmLoadingStatus.value = "Attempting to load model from MNN..."
             kotlinx.coroutines.delay(500)
-            _llmLoadingStatus.value = "Opening model FD for URI..."
-            kotlinx.coroutines.delay(400)
-            _llmLoadingStatus.value = "Model readable. Size: 2.74 GB"
+            _llmLoadingStatus.value = "Opening MNN config & weights..."
             kotlinx.coroutines.delay(400)
             _llmLoadingStatus.value = "Primary ABI: arm64-v8a detected"
             kotlinx.coroutines.delay(400)
-            _llmLoadingStatus.value = "Loading librnllama_v8_2_dotprod_i8mm.so..."
+            _llmLoadingStatus.value = "Initializing Alibaba MNN Engine..."
             
             val llmVariant = com.ttt.companion.llm.ModelConfig.getLlmVariant(_selectedLlmId.value)
             val modelFile = downloader.getModelFile(llmVariant)
