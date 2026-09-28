@@ -43,6 +43,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
     val parallelTtsEnabled by viewModel.parallelTtsEnabled.collectAsStateWithLifecycle()
     val useSystemPromptCache by viewModel.useSystemPromptCache.collectAsStateWithLifecycle()
     val visionResolution by viewModel.visionResolution.collectAsStateWithLifecycle()
+    val environmentBrightness by viewModel.environmentBrightness.collectAsStateWithLifecycle()
 
     SettingsScreenContent(
         contextSize = contextSize,
@@ -60,6 +61,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
         parallelTtsEnabled = parallelTtsEnabled,
         useSystemPromptCache = useSystemPromptCache,
         visionResolution = visionResolution,
+        environmentBrightness = environmentBrightness,
         onBackClick = { viewModel.setScreen(MainViewModel.Screen.VRM) },
         onRestartLlmClick = { viewModel.restartLlm() },
         onRestartVrmClick = { viewModel.restartVrmEngine() },
@@ -78,7 +80,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
         onToggleLongTermMemory = { viewModel.setLongTermMemoryEnabled(it) },
         onToggleParallelTts = { viewModel.setParallelTtsEnabled(it) },
         onToggleSystemPromptCache = { viewModel.setUseSystemPromptCache(it) },
-        onVisionResolutionChange = { viewModel.setVisionResolution(it.toInt()) }
+        onVisionResolutionChange = { viewModel.setVisionResolution(it.toInt()) },
+        onEnvironmentBrightnessChange = { viewModel.setEnvironmentBrightness(it) }
     )
 }
 
@@ -100,6 +103,7 @@ fun SettingsScreenContent(
     parallelTtsEnabled: Boolean,
     useSystemPromptCache: Boolean,
     visionResolution: Int,
+    environmentBrightness: Float,
     onBackClick: () -> Unit,
     onRestartLlmClick: () -> Unit,
     onRestartVrmClick: () -> Unit,
@@ -118,7 +122,8 @@ fun SettingsScreenContent(
     onToggleLongTermMemory: (Boolean) -> Unit,
     onToggleParallelTts: (Boolean) -> Unit,
     onToggleSystemPromptCache: (Boolean) -> Unit,
-    onVisionResolutionChange: (Float) -> Unit
+    onVisionResolutionChange: (Float) -> Unit,
+    onEnvironmentBrightnessChange: (Float) -> Unit
 ) {
     var localContextSize by remember(contextSize) { mutableIntStateOf(contextSize) }
 
@@ -290,6 +295,25 @@ fun SettingsScreenContent(
                     onClick = onRestartVrmClick,
                     color = Color(0xFFB0C8FF)
                 )
+            }
+
+            SettingsSection(title = "3D Environment") {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Environment Brightness", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Text(String.format(java.util.Locale.US, "%.2f", environmentBrightness), color = Color(0xFF6699FF), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Slider(
+                        value = environmentBrightness,
+                        onValueChange = onEnvironmentBrightnessChange,
+                        valueRange = 0.1f..2.0f,
+                        colors = SliderDefaults.colors(thumbColor = Color(0xFF6699FF))
+                    )
+                }
             }
 
             SettingsSection(title = "Visuals (Coming Soon)") {

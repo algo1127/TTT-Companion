@@ -57,6 +57,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking = _isSpeaking.asStateFlow()
 
+    private val _audioAmplitude = MutableStateFlow(0.0f)
+    val audioAmplitude = _audioAmplitude.asStateFlow()
+
     enum class AppMode { UNSET, MODE_2D, MODE_3D }
     private val _appMode = MutableStateFlow(AppMode.UNSET)
     val appMode = _appMode.asStateFlow()
@@ -149,6 +152,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .getBoolean("show_perf_stats", true)
     )
     val showPerformanceStats = _showPerformanceStats.asStateFlow()
+
+    private val _environmentBrightness = MutableStateFlow(
+        getApplication<Application>().getSharedPreferences("character_prefs", Application.MODE_PRIVATE)
+            .getFloat("environment_brightness", 0.7f)
+    )
+    val environmentBrightness = _environmentBrightness.asStateFlow()
+
+    fun setEnvironmentBrightness(brightness: Float) {
+        _environmentBrightness.value = brightness
+        getApplication<Application>().getSharedPreferences("character_prefs", Application.MODE_PRIVATE)
+            .edit()
+            .putFloat("environment_brightness", brightness)
+            .apply()
+    }
 
     private val _presencePenalty = MutableStateFlow(
         app.getSharedPreferences("llm_prefs", Application.MODE_PRIVATE)
@@ -300,6 +317,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // --- Init ---------------------------------------------------------------
 
     init {
+        ttsService.setAmplitudeListener { amp ->
+            _audioAmplitude.value = amp
+        }
         // Load memory asynchronously
         viewModelScope.launch {
             val memoryBlock = memoryManager.buildMemoryBlock(character.id)

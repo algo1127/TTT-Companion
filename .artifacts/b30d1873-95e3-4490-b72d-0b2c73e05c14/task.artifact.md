@@ -1,0 +1,4 @@
+- `[ ]` Stash current MNN branch changes and backup VRM/MToon assets
+- `[ ]` Checkout GenieX branch
+- `[ ]` Copy VRM character assets (`model.vrm`), Godot MToon shader addons, VRM addons, and VRM Kotlin integration files into GenieX branch
+- `[ ]` Build and verify project on GenieX branch

@@ -50,12 +50,14 @@ fun VrmScreen(viewModel: MainViewModel) {
     val characterName by viewModel.customName.collectAsStateWithLifecycle()
     val userName     by viewModel.userName.collectAsStateWithLifecycle()
     val isSpeaking   by viewModel.isSpeaking.collectAsStateWithLifecycle()
+    val audioAmplitude by viewModel.audioAmplitude.collectAsStateWithLifecycle()
     val audioState   by viewModel.audioState.collectAsStateWithLifecycle()
     val llmStatus    by viewModel.llmLoadingStatus.collectAsStateWithLifecycle()
     val vrmStatus    by viewModel.vrmLoadingStatus.collectAsStateWithLifecycle()
     val showStats    by viewModel.showPerformanceStats.collectAsStateWithLifecycle()
     val selectedImage by viewModel.selectedImagePath.collectAsStateWithLifecycle()
     val isMultimodal by viewModel.isMultimodal.collectAsStateWithLifecycle()
+    val environmentBrightness by viewModel.environmentBrightness.collectAsStateWithLifecycle()
 
     val cameraData   = remember { viewModel.loadCameraPosition() }
 
@@ -72,6 +74,7 @@ fun VrmScreen(viewModel: MainViewModel) {
         characterName = characterName,
         userName = userName,
         isSpeaking = isSpeaking,
+        audioAmplitude = audioAmplitude,
         audioState = audioState,
         llmStatus = llmStatus,
         vrmStatus = vrmStatus,
@@ -81,6 +84,7 @@ fun VrmScreen(viewModel: MainViewModel) {
         cameraData = cameraData,
         selectedImage = selectedImage,
         isMultimodal = isMultimodal,
+        environmentBrightness = environmentBrightness,
         onSendMessage = { viewModel.sendMessage(it) },
         onToggleMic = { viewModel.toggleMic() },
         onToggleCameraLock = { viewModel.toggleCameraLock() },
@@ -109,6 +113,7 @@ fun VrmScreenContent(
     characterName: String,
     userName: String,
     isSpeaking: Boolean,
+    audioAmplitude: Float = 0.0f,
     audioState: MainViewModel.AudioState,
     llmStatus: String,
     vrmStatus: String,
@@ -118,6 +123,7 @@ fun VrmScreenContent(
     cameraData: FloatArray?,
     selectedImage: String?,
     isMultimodal: Boolean,
+    environmentBrightness: Float,
     onSendMessage: (String) -> Unit,
     onToggleMic: () -> Unit,
     onToggleCameraLock: () -> Unit,
@@ -225,7 +231,9 @@ fun VrmScreenContent(
                     modelPath = vrmUrl,
                     idleAnimPath = idleAnimUrl,
                     isSpeaking = isSpeaking,
+                    audioAmplitude = audioAmplitude,
                     isCameraLocked = isCameraLocked,
+                    environmentBrightness = environmentBrightness,
                     isGenerating = isGenerating,
                     initialCameraData = cameraData,
                     modifier = Modifier.fillMaxSize(),

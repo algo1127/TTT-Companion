@@ -76,15 +76,19 @@ func _vrm_get_texture_info(gstate: GLTFState, vrm_mat_props: Dictionary, unity_t
 	texture_info["tex"] = null
 	texture_info["offset"] = Vector3(0.0, 0.0, 0.0)
 	texture_info["scale"] = Vector3(1.0, 1.0, 1.0)
-	if vrm_mat_props["textureProperties"].has(unity_tex_name):
+	if vrm_mat_props.has("textureProperties") and vrm_mat_props["textureProperties"].has(unity_tex_name):
 		var mainTexId: int = vrm_mat_props["textureProperties"][unity_tex_name]
-		var mainTexImageId = gltf_textures[mainTexId].src_image
-		var mainTexImage: Texture2D = gltf_images[mainTexImageId]
-		texture_info["tex"] = mainTexImage
-	if vrm_mat_props["vectorProperties"].has(unity_tex_name):
+		if mainTexId >= 0 and mainTexId < gltf_textures.size():
+			var mainTexImageId = gltf_textures[mainTexId].src_image
+			if mainTexImageId >= 0 and mainTexImageId < gltf_images.size():
+				var mainTexImage: Texture2D = gltf_images[mainTexImageId]
+				texture_info["tex"] = mainTexImage
+				print("[Godot] VRM 0.0 Assigned texture ", unity_tex_name, " (tex ID: ", mainTexId, ", image ID: ", mainTexImageId, ")")
+	if vrm_mat_props.has("vectorProperties") and vrm_mat_props["vectorProperties"].has(unity_tex_name):
 		var offsetScale: Array = vrm_mat_props["vectorProperties"][unity_tex_name]
-		texture_info["offset"] = Vector3(offsetScale[0], offsetScale[1], 0.0)
-		texture_info["scale"] = Vector3(offsetScale[2], offsetScale[3], 1.0)
+		if offsetScale.size() >= 4:
+			texture_info["offset"] = Vector3(offsetScale[0], offsetScale[1], 0.0)
+			texture_info["scale"] = Vector3(offsetScale[2], offsetScale[3], 1.0)
 	return texture_info
 
 

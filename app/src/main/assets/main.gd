@@ -45,8 +45,10 @@ func _ready():
 		plugin.connect("load_vrm_requested", _on_load_vrm_requested)
 		plugin.connect("load_anim_requested", _on_load_anim_requested)
 		plugin.connect("speaking_changed", _on_speaking_changed)
+		plugin.connect("audio_amplitude_changed", _on_audio_amplitude_changed)
 		plugin.connect("camera_lock_changed", _on_camera_lock_changed)
 		plugin.connect("camera_init_requested", _on_camera_init_requested)
+		plugin.connect("brightness_changed", _on_brightness_changed)
 		print("[Godot] Connected to GodotVrmPlugin")
 
 func _on_load_anim_requested(path: String):
@@ -160,6 +162,9 @@ func _register_vrm_extensions():
 
 	print("[Godot] VRM extensions registered (Full Set)")
 
+var directional_light: DirectionalLight3D = null
+var world_env: WorldEnvironment = null
+
 func setup_scene():
 	cam_pivot = Node3D.new()
 	add_child(cam_pivot)
@@ -169,20 +174,27 @@ func setup_scene():
 	cam_pivot.add_child(camera)
 	camera.position = Vector3(0, 0, zoom_distance)
 
-	var light = DirectionalLight3D.new()
-	add_child(light)
-	light.quaternion = Quaternion(Vector3.RIGHT, -PI/4)
-	light.light_energy = 2.0 # Increased for better visibility
-	light.shadow_enabled = true
+	directional_light = DirectionalLight3D.new()
+	add_child(directional_light)
+	directional_light.quaternion = Quaternion(Vector3.RIGHT, -PI/4)
+	directional_light.light_energy = 0.6 # Reduced overall brightness
+	directional_light.shadow_enabled = true
 
-	var env = WorldEnvironment.new()
-	add_child(env)
-	env.environment = Environment.new()
-	env.environment.background_mode = Environment.BG_COLOR
-	env.environment.background_color = Color(0.1, 0.1, 0.12)
-	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color.WHITE
-	env.environment.ambient_light_energy = 1.0 # Increased for better visibility
+	world_env = WorldEnvironment.new()
+	add_child(world_env)
+	world_env.environment = Environment.new()
+	world_env.environment.background_mode = Environment.BG_COLOR
+	world_env.environment.background_color = Color(0.04, 0.04, 0.05)
+	world_env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	world_env.environment.ambient_light_color = Color.WHITE
+	world_env.environment.ambient_light_energy = 0.3 # Reduced overall ambient energy
+
+func _on_brightness_changed(brightness: float):
+	print("[Godot] brightness_changed: ", brightness)
+	if directional_light:
+		directional_light.light_energy = brightness * 0.8
+	if world_env and world_env.environment:
+		world_env.environment.ambient_light_energy = brightness * 0.4
 
 func _input(event):
 	if is_camera_locked: return
@@ -238,6 +250,19 @@ func _on_load_vrm_requested(path: String):
 	_find_blink_shapes(avatar)
 	print("[Godot] Found ", blink_shapes.size(), " blink morph targets")
 
+	# Search for universal viseme / lip sync morph targets
+	lip_sync_shapes["aa"].clear()
+	lip_sync_shapes["ih"].clear()
+	lip_sync_shapes["ou"].clear()
+	lip_sync_shapes["ee"].clear()
+	lip_sync_shapes["fallback"].clear()
+	_find_viseme_shapes(avatar)
+	print("[Godot] Viseme shapes found - aa: ", lip_sync_shapes["aa"].size(),
+		  ", ih: ", lip_sync_shapes["ih"].size(),
+		  ", ou: ", lip_sync_shapes["ou"].size(),
+		  ", ee: ", lip_sync_shapes["ee"].size(),
+		  ", fallback: ", lip_sync_shapes["fallback"].size())
+
 	# Setup dynamic tracking target
 	skeleton_node = _find_skeleton(avatar)
 	if skeleton_node:
@@ -279,9 +304,24 @@ func _print_tree(node: Node, indent: String):
 		_print_tree(child, indent + "  ")
 
 var is_speaking_active = false
+var speech_time = 0.0
+var current_audio_amplitude = 0.0
+
+# Universal Viseme Buckets
+var lip_sync_shapes = {
+	"aa": [],
+	"ih": [],
+	"ou": [],
+	"ee": [],
+	"fallback": []
+}
+
 func _on_speaking_changed(is_speaking: bool):
 	print("[Godot] speaking_changed: ", is_speaking)
 	is_speaking_active = is_speaking
+
+func _on_audio_amplitude_changed(amp: float):
+	current_audio_amplitude = amp
 
 func load_vrm(path: String):
 	# Re-routing legacy call to the new signal-based logic
@@ -322,6 +362,32 @@ func _find_blink_shapes(node: Node):
 	for child in node.get_children():
 		_find_blink_shapes(child)
 
+func _find_viseme_shapes(node: Node):
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node
+		if mi.mesh:
+			for i in range(mi.mesh.get_blend_shape_count()):
+				var s_name = mi.mesh.get_blend_shape_name(i).to_lower()
+
+				# Match aa / open (Standard VRM, VRoid Fcl_MTH_A, VRChat vrc.v_aa, etc.)
+				if s_name == "aa" or s_name == "vrc.v_aa" or s_name.ends_with("_aa") or s_name.contains("v_aa") or s_name == "fcl_mth_a" or s_name == "mouth_a" or s_name == "a":
+					lip_sync_shapes["aa"].append({ "mesh": mi, "idx": i })
+				# Match ih / i
+				elif s_name == "ih" or s_name == "vrc.v_ih" or s_name.ends_with("_ih") or s_name.contains("v_ih") or s_name == "fcl_mth_i" or s_name == "i":
+					lip_sync_shapes["ih"].append({ "mesh": mi, "idx": i })
+				# Match ou / oh / u / o
+				elif s_name == "ou" or s_name == "oh" or s_name == "vrc.v_ou" or s_name == "vrc.v_oh" or s_name.ends_with("_ou") or s_name.ends_with("_oh") or s_name.contains("v_ou") or s_name.contains("v_oh") or s_name == "fcl_mth_u" or s_name == "fcl_mth_o" or s_name == "u" or s_name == "o":
+					lip_sync_shapes["ou"].append({ "mesh": mi, "idx": i })
+				# Match ee / e
+				elif s_name == "ee" or s_name == "e" or s_name == "vrc.v_e" or s_name.ends_with("_e") or s_name.contains("v_e") or s_name == "fcl_mth_e":
+					lip_sync_shapes["ee"].append({ "mesh": mi, "idx": i })
+				# Fallback: jawOpen / mouthOpen
+				elif s_name == "jawopen" or s_name == "mouthopen" or s_name == "jaw_open":
+					lip_sync_shapes["fallback"].append({ "mesh": mi, "idx": i })
+
+	for child in node.get_children():
+		_find_viseme_shapes(child)
+
 func _process(delta):
 	# Smooth camera movement
 	current_rotation = current_rotation.lerp(target_rotation, delta * 10.0)
@@ -360,19 +426,41 @@ func _process(delta):
 			item.mesh.set_blend_shape_value(item.idx, blink_value)
 
 	# --- Lip Sync / Speaking ---
-	# Lip sync disabled per user request
-	if avatar and is_speaking_active:
-		pass
-		# var t = Time.get_ticks_msec() / 1000.0
-		# var value = (sin(t * 15.0) + 1.0) * 0.35
-		# _apply_mouth_blend_shape(avatar, value)
+	if avatar:
+		if is_speaking_active:
+			speech_time += delta * 12.0
 
-func _apply_mouth_blend_shape(node: Node, value: float):
-	if node is MeshInstance3D:
-		var idx = node.find_blend_shape_by_name("A")
-		if idx == -1: idx = node.find_blend_shape_by_name("Mouth_A")
-		if idx == -1: idx = node.find_blend_shape_by_name("jawOpen")
-		if idx != -1:
-			node.set_blend_shape_value(idx, value)
-	for child in node.get_children():
-		_apply_mouth_blend_shape(child, value)
+			var amp_factor = current_audio_amplitude if current_audio_amplitude > 0.01 else 0.6
+
+			var w_aa = (max(0.0, sin(speech_time * 1.3) * cos(speech_time * 0.7)) * 0.7 + 0.1) * amp_factor
+			var w_ih = (max(0.0, sin(speech_time * 2.1 + 1.0)) * 0.5) * amp_factor
+			var w_ou = (max(0.0, cos(speech_time * 1.7 - 0.5)) * 0.5) * amp_factor
+			var w_ee = (max(0.0, sin(speech_time * 2.8)) * 0.4) * amp_factor
+
+			for item in lip_sync_shapes["aa"]:
+				var current = item.mesh.get_blend_shape_value(item.idx)
+				item.mesh.set_blend_shape_value(item.idx, lerp(current, w_aa, delta * 15.0))
+			for item in lip_sync_shapes["ih"]:
+				var current = item.mesh.get_blend_shape_value(item.idx)
+				item.mesh.set_blend_shape_value(item.idx, lerp(current, w_ih, delta * 15.0))
+			for item in lip_sync_shapes["ou"]:
+				var current = item.mesh.get_blend_shape_value(item.idx)
+				item.mesh.set_blend_shape_value(item.idx, lerp(current, w_ou, delta * 15.0))
+			for item in lip_sync_shapes["ee"]:
+				var current = item.mesh.get_blend_shape_value(item.idx)
+				item.mesh.set_blend_shape_value(item.idx, lerp(current, w_ee, delta * 15.0))
+
+			if lip_sync_shapes["aa"].is_empty() and lip_sync_shapes["ih"].is_empty() and lip_sync_shapes["ou"].is_empty():
+				for item in lip_sync_shapes["fallback"]:
+					var current = item.mesh.get_blend_shape_value(item.idx)
+					item.mesh.set_blend_shape_value(item.idx, lerp(current, w_aa, delta * 15.0))
+		else:
+			speech_time = 0.0
+			current_audio_amplitude = 0.0
+			for key in lip_sync_shapes.keys():
+				for item in lip_sync_shapes[key]:
+					var current = item.mesh.get_blend_shape_value(item.idx)
+					if current > 0.001:
+						item.mesh.set_blend_shape_value(item.idx, lerp(current, 0.0, delta * 15.0))
+					else:
+						item.mesh.set_blend_shape_value(item.idx, 0.0)

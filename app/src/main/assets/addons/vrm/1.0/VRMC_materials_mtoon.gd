@@ -304,12 +304,18 @@ func _assign_property(new_mat: ShaderMaterial, property_name: String, property_v
 
 
 func _assign_texture(new_mat: ShaderMaterial, gltf_images: Array[Texture2D], gltf_tex: Array[GLTFTexture], texture_name: String, texture_info: Dictionary) -> void:
-	# TODO: something with texCoord
-	# TODO: something with extensions[KHR_texture_transform].texCoord
-	# TODO: something with extensions[KHR_texture_transform].offset/scale?
 	var tex: Texture2D = null
 	if texture_info.has("index"):
-		tex = gltf_images[gltf_tex[texture_info["index"]].src_image]
+		var tex_idx = texture_info["index"]
+		if tex_idx >= 0 and tex_idx < gltf_tex.size():
+			var img_idx = gltf_tex[tex_idx].src_image
+			if img_idx >= 0 and img_idx < gltf_images.size():
+				tex = gltf_images[img_idx]
+				print("[Godot] MToon Assigned texture ", texture_name, " (tex index: ", tex_idx, ", image index: ", img_idx, ")")
+			else:
+				print("[Godot] MToon Warning: image index ", img_idx, " out of bounds for texture ", texture_name)
+		else:
+			print("[Godot] MToon Warning: texture index ", tex_idx, " out of bounds for texture ", texture_name)
 
 	_assign_property(new_mat, texture_name, tex)
 

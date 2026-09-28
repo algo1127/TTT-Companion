@@ -24,6 +24,11 @@ class TtsService(private val context: Context) {
     private var tts: OfflineTts? = null
     private var currentTrack: AudioTrack? = null
     private var stopFlag = false
+    private var amplitudeListener: ((Float) -> Unit)? = null
+
+    fun setAmplitudeListener(listener: ((Float) -> Unit)?) {
+        amplitudeListener = listener
+    }
 
     // Sequential Queuing to ensure order
     private val textQueue = mutableListOf<String>()
@@ -322,6 +327,15 @@ class TtsService(private val context: Context) {
         var written = 0
         while (written < samples.size && !stopFlag) {
             val toWrite = minOf(chunkSize, samples.size - written)
+            
+            var sumSquares = 0.0f
+            for (i in written until (written + toWrite)) {
+                val s = samples[i]
+                sumSquares += s * s
+            }
+            val rms = (kotlin.math.sqrt(sumSquares / toWrite) * 3.0f).coerceIn(0.0f, 1.0f)
+            amplitudeListener?.invoke(rms)
+
             track.write(samples, written, toWrite, AudioTrack.WRITE_BLOCKING)
             written += toWrite
         }
@@ -334,6 +348,7 @@ class TtsService(private val context: Context) {
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) break
         }
 
+        amplitudeListener?.invoke(0.0f)
         track.stop()
         track.release()
         currentTrack = null

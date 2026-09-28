@@ -16,7 +16,9 @@ fun GodotVrmView(
     modelPath: String?,
     idleAnimPath: String?,
     isSpeaking: Boolean,
+    audioAmplitude: Float = 0.0f,
     isCameraLocked: Boolean,
+    environmentBrightness: Float = 0.7f,
     isGenerating: Boolean = false,
     initialCameraData: FloatArray?,
     modifier: Modifier = Modifier,
@@ -68,7 +70,7 @@ fun GodotVrmView(
     }
 
     // Bridge updates to Godot
-    LaunchedEffect(modelPath) {
+    LaunchedEffect(modelPath, environmentBrightness) {
         val path = modelPath ?: return@LaunchedEffect
         val activity = fragmentActivity as? com.ttt.companion.MainActivity ?: return@LaunchedEffect
         
@@ -85,11 +87,21 @@ fun GodotVrmView(
         godot.runOnRenderThread {
             plugin.loadVrm(path)
             plugin.setCameraLocked(isCameraLocked)
+            plugin.setEnvironmentBrightness(environmentBrightness)
             
             initialCameraData?.let {
                 if (it.size >= 3) {
                     plugin.setInitialCamera(it[0], it[1], it[2])
                 }
+            }
+        }
+    }
+
+    LaunchedEffect(environmentBrightness) {
+        val activity = fragmentActivity as? com.ttt.companion.MainActivity ?: return@LaunchedEffect
+        if (activity.isGodotReady) {
+            activity.getGodot()?.runOnRenderThread {
+                activity.vrmPlugin?.setEnvironmentBrightness(environmentBrightness)
             }
         }
     }
@@ -113,6 +125,16 @@ fun GodotVrmView(
         if (activity.isGodotReady) {
             activity.getGodot()?.runOnRenderThread {
                 activity.vrmPlugin?.setSpeaking(isSpeaking)
+            }
+        }
+    }
+
+    LaunchedEffect(audioAmplitude) {
+        val activity = fragmentActivity as? com.ttt.companion.MainActivity ?: return@LaunchedEffect
+        
+        if (activity.isGodotReady) {
+            activity.getGodot()?.runOnRenderThread {
+                activity.vrmPlugin?.setAudioAmplitude(audioAmplitude)
             }
         }
     }
