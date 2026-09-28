@@ -43,6 +43,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
     val parallelTtsEnabled by viewModel.parallelTtsEnabled.collectAsStateWithLifecycle()
     val useSystemPromptCache by viewModel.useSystemPromptCache.collectAsStateWithLifecycle()
     val visionResolution by viewModel.visionResolution.collectAsStateWithLifecycle()
+    val isGpuEnabled by viewModel.isGpuEnabled.collectAsStateWithLifecycle()
+    val environmentBrightness by viewModel.environmentBrightness.collectAsStateWithLifecycle()
 
     SettingsScreenContent(
         contextSize = contextSize,
@@ -60,6 +62,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
         parallelTtsEnabled = parallelTtsEnabled,
         useSystemPromptCache = useSystemPromptCache,
         visionResolution = visionResolution,
+        isGpuEnabled = isGpuEnabled,
+        environmentBrightness = environmentBrightness,
         onBackClick = { viewModel.setScreen(MainViewModel.Screen.VRM) },
         onRestartLlmClick = { viewModel.restartLlm() },
         onRestartVrmClick = { viewModel.restartVrmEngine() },
@@ -78,7 +82,9 @@ fun SettingsScreen(viewModel: MainViewModel) {
         onToggleLongTermMemory = { viewModel.setLongTermMemoryEnabled(it) },
         onToggleParallelTts = { viewModel.setParallelTtsEnabled(it) },
         onToggleSystemPromptCache = { viewModel.setUseSystemPromptCache(it) },
-        onVisionResolutionChange = { viewModel.setVisionResolution(it.toInt()) }
+        onVisionResolutionChange = { viewModel.setVisionResolution(it.toInt()) },
+        onToggleGpu = { viewModel.setGpuEnabled(it) },
+        onEnvironmentBrightnessChange = { viewModel.setEnvironmentBrightness(it) }
     )
 }
 
@@ -100,6 +106,8 @@ fun SettingsScreenContent(
     parallelTtsEnabled: Boolean,
     useSystemPromptCache: Boolean,
     visionResolution: Int,
+    isGpuEnabled: Boolean,
+    environmentBrightness: Float,
     onBackClick: () -> Unit,
     onRestartLlmClick: () -> Unit,
     onRestartVrmClick: () -> Unit,
@@ -118,7 +126,9 @@ fun SettingsScreenContent(
     onToggleLongTermMemory: (Boolean) -> Unit,
     onToggleParallelTts: (Boolean) -> Unit,
     onToggleSystemPromptCache: (Boolean) -> Unit,
-    onVisionResolutionChange: (Float) -> Unit
+    onVisionResolutionChange: (Float) -> Unit,
+    onToggleGpu: (Boolean) -> Unit,
+    onEnvironmentBrightnessChange: (Float) -> Unit
 ) {
     var localContextSize by remember(contextSize) { mutableIntStateOf(contextSize) }
 
@@ -273,6 +283,15 @@ fun SettingsScreenContent(
                     onCheckedChange = onToggleKeepModels
                 )
 
+                Spacer(Modifier.height(8.dp))
+
+                ToggleOption(
+                    title = "GPU Acceleration (OpenCL)",
+                    subtitle = "Run MNN LLM inference on the GPU for faster token generation.",
+                    checked = isGpuEnabled,
+                    onCheckedChange = onToggleGpu
+                )
+
                 Spacer(Modifier.height(16.dp))
 
                 ServiceButton(
@@ -292,9 +311,29 @@ fun SettingsScreenContent(
                 )
             }
 
-            SettingsSection(title = "Visuals (Coming Soon)") {
-                PlaceholderToggle("Dynamic Lighting", true)
-                PlaceholderToggle("Shadows", true)
+            SettingsSection(title = "Visuals") {
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("3D Environment Brightness", color = Color.White, fontSize = 14.sp)
+                        Text("%.1f".format(environmentBrightness), color = Color(0xFF6699FF), fontWeight = FontWeight.Bold)
+                    }
+                    Slider(
+                        value = environmentBrightness,
+                        onValueChange = onEnvironmentBrightnessChange,
+                        valueRange = 0.2f..2.0f,
+                        colors = SliderDefaults.colors(thumbColor = Color(0xFF6699FF))
+                    )
+                    Text(
+                        "Adjusts the 3D scene lighting and ambient brightness.",
+                        color = Color.Gray,
+                        fontSize = 11.sp,
+                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                    )
+                }
             }
 
             SettingsSection(title = "Experimental") {

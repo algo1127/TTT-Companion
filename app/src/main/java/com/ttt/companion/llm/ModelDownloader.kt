@@ -63,16 +63,43 @@ class ModelDownloader(private val context: Context) {
             }
         }
 
-        // Post-process llm_config.json to ensure robust sampling parameters & eos_token_id
+        // Post-process config.json for OpenCL GPU backend & aggressive mobile memory optimization
+        val confFile = File(dir, "config.json")
+        if (confFile.exists()) {
+            try {
+                var content = confFile.readText()
+                content = content.replace(Regex("\"backend_type\"\\s*:\\s*\"[^\"]+\""), "\"backend_type\": \"opencl\"")
+                content = content.replace("\"precision\": \"normal\"", "\"precision\": \"low\"")
+                content = content.replace("\"memory\": \"normal\"", "\"memory\": \"low\"")
+                if (!content.contains("thread_num")) {
+                    content = content.trimEnd().removeSuffix("}") + ",\n    \"thread_num\": 68,\n    \"max_seq_len\": 1024,\n    \"memory\": \"low\",\n    \"precision\": \"low\",\n    \"use_mmap\": true,\n    \"kvcache_mmap\": false\n}"
+                } else {
+                    content = content.replace(Regex("\"thread_num\"\\s*:\\s*\\d+"), "\"thread_num\": 68")
+                    content = content.replace(Regex("\"max_seq_len\"\\s*:\\s*\\d+"), "\"max_seq_len\": 1024")
+                    if (!content.contains("use_mmap")) {
+                        content = content.trimEnd().removeSuffix("}") + ",\n    \"use_mmap\": true,\n    \"kvcache_mmap\": false\n}"
+                    } else {
+                        content = content.replace(Regex("\"kvcache_mmap\"\\s*:\\s*(true|false)"), "\"kvcache_mmap\": false")
+                    }
+                }
+                confFile.writeText(content)
+                Log.i(TAG, "Successfully patched config.json for OpenCL (backend=opencl, thread_num=68)")
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to patch config.json", e)
+            }
+        }
+
+        // Post-process llm_config.json for sampling parameters & eos_token_id
         val configFile = File(dir, "llm_config.json")
         if (configFile.exists()) {
             try {
-                val content = configFile.readText()
+                var content = configFile.readText()
+                content = content.replace("\"backend_type\": \"cpu\"", "\"backend_type\": \"opencl\"")
                 if (!content.contains("repetition_penalty")) {
-                    val patched = content.trimEnd().removeSuffix("}") + ",\n    \"temperature\": 0.7,\n    \"top_p\": 0.8,\n    \"repetition_penalty\": 1.15,\n    \"eos_token_id\": 151645\n}"
-                    configFile.writeText(patched)
-                    Log.i(TAG, "Successfully patched llm_config.json with sampling parameters")
+                    content = content.trimEnd().removeSuffix("}") + ",\n    \"temperature\": 0.7,\n    \"top_p\": 0.8,\n    \"repetition_penalty\": 1.15,\n    \"eos_token_id\": 151645\n}"
                 }
+                configFile.writeText(content)
+                Log.i(TAG, "Successfully patched llm_config.json with sampling parameters")
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to patch llm_config.json", e)
             }

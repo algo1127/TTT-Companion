@@ -54,6 +54,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
     val isCameraLocked = _isCameraLocked.asStateFlow()
 
+    private val _environmentBrightness = MutableStateFlow(
+        app.getSharedPreferences("vrm_prefs", Application.MODE_PRIVATE)
+            .getFloat("env_brightness", 0.7f)
+    )
+    val environmentBrightness = _environmentBrightness.asStateFlow()
+
+    fun setEnvironmentBrightness(brightness: Float) {
+        _environmentBrightness.value = brightness
+        getApplication<Application>().getSharedPreferences("vrm_prefs", Application.MODE_PRIVATE)
+            .edit().putFloat("env_brightness", brightness).apply()
+        val activity = getApplication<Application>() as? com.ttt.companion.MainActivity
+        // activity?.vrmPlugin?.setEnvironmentBrightness(brightness)
+    }
+
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking = _isSpeaking.asStateFlow()
 
@@ -117,7 +131,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _customContextSize = MutableStateFlow(
         app.getSharedPreferences("llm_prefs", Application.MODE_PRIVATE)
-            .getInt("llm_context_size", 4096)
+            .getInt("llm_context_size", 2048)
     )
     val customContextSize = _customContextSize.asStateFlow()
 
@@ -149,6 +163,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .getBoolean("show_perf_stats", true)
     )
     val showPerformanceStats = _showPerformanceStats.asStateFlow()
+
+    private val _isGpuEnabled = MutableStateFlow(
+        try {
+            val variant = com.ttt.companion.llm.ModelConfig.getLlmVariant(_selectedLlmId.value)
+            val configFile = File(File(app.filesDir, variant.subDir), "config.json")
+            if (configFile.exists()) configFile.readText().contains("opencl") else true
+        } catch (e: Exception) { true }
+    )
+    val isGpuEnabled = _isGpuEnabled.asStateFlow()
+
+    fun setGpuEnabled(enabled: Boolean) {
+        _isGpuEnabled.value = enabled
+        viewModelScope.launch(Dispatchers.IO) {
+            val backend = if (enabled) "opencl" else "cpu"
+            val threadNum = if (enabled) 68 else 4
+            val precision = if (enabled) "low" else "normal"
+            val memory = if (enabled) "low" else "normal"
+            val variant = com.ttt.companion.llm.ModelConfig.getLlmVariant(_selectedLlmId.value)
+            val modelDir = File(getApplication<Application>().filesDir, variant.subDir)
+
+            for (fileName in listOf("config.json", "llm_config.json")) {
+                val file = File(modelDir, fileName)
+                if (file.exists()) {
+                    try {
+                        var text = file.readText()
+                        text = text.replace(Regex("\"backend_type\"\\s*:\\s*\"[^\"]+\""), "\"backend_type\": \"$backend\"")
+                        text = text.replace(Regex("\"thread_num\"\\s*:\\s*\\d+"), "\"thread_num\": $threadNum")
+                        text = text.replace(Regex("\"precision\"\\s*:\\s*\"[^\"]+\""), "\"precision\": \"$precision\"")
+                        text = text.replace(Regex("\"memory\"\\s*:\\s*\"[^\"]+\""), "\"memory\": \"$memory\"")
+                        if (fileName == "config.json") {
+                            if (!text.contains("use_mmap")) {
+                                text = text.trimEnd().removeSuffix("}") + ",\n    \"use_mmap\": true,\n    \"kvcache_mmap\": false\n}"
+                            } else {
+                                if (text.contains("kvcache_mmap")) {
+                                    text = text.replace(Regex("\"kvcache_mmap\"\\s*:\\s*(true|false)"), "\"kvcache_mmap\": false")
+                                } else {
+                                    text = text.trimEnd().removeSuffix("}") + ",\n    \"kvcache_mmap\": false\n}"
+                                }
+                            }
+                        }
+                        file.writeText(text)
+                        Log.i(TAG, "Updated $fileName backend_type to $backend, thread_num to $threadNum")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to update $fileName backend", e)
+                    }
+                }
+            }
+            restartLlm()
+        }
+    }
 
     private val _presencePenalty = MutableStateFlow(
         app.getSharedPreferences("llm_prefs", Application.MODE_PRIVATE)

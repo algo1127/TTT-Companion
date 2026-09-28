@@ -47,6 +47,7 @@ func _ready():
 		plugin.connect("speaking_changed", _on_speaking_changed)
 		plugin.connect("camera_lock_changed", _on_camera_lock_changed)
 		plugin.connect("camera_init_requested", _on_camera_init_requested)
+		plugin.connect("brightness_changed", _on_brightness_changed)
 		print("[Godot] Connected to GodotVrmPlugin")
 
 func _on_load_anim_requested(path: String):
@@ -160,6 +161,16 @@ func _register_vrm_extensions():
 
 	print("[Godot] VRM extensions registered (Full Set)")
 
+var scene_light: DirectionalLight3D = null
+var world_env: WorldEnvironment = null
+
+func _on_brightness_changed(val: float):
+	print("[Godot] brightness_changed: ", val)
+	if scene_light:
+		scene_light.light_energy = 1.0 * val
+	if world_env and world_env.environment:
+		world_env.environment.ambient_light_energy = 0.4 * val
+
 func setup_scene():
 	cam_pivot = Node3D.new()
 	add_child(cam_pivot)
@@ -172,8 +183,9 @@ func setup_scene():
 	var light = DirectionalLight3D.new()
 	add_child(light)
 	light.quaternion = Quaternion(Vector3.RIGHT, -PI/4)
-	light.light_energy = 2.0 # Increased for better visibility
+	light.light_energy = 1.0 # Balanced default brightness
 	light.shadow_enabled = true
+	scene_light = light
 
 	var env = WorldEnvironment.new()
 	add_child(env)
@@ -182,7 +194,8 @@ func setup_scene():
 	env.environment.background_color = Color(0.1, 0.1, 0.12)
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.environment.ambient_light_color = Color.WHITE
-	env.environment.ambient_light_energy = 1.0 # Increased for better visibility
+	env.environment.ambient_light_energy = 0.4 # Balanced default ambient brightness
+	world_env = env
 
 func _input(event):
 	if is_camera_locked: return

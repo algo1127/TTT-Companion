@@ -51,13 +51,18 @@ class GodotVrmPlugin(godot: Godot) : GodotPlugin(godot) {
         emitSignal("camera_init_requested", rx, ry, zoom)
     }
 
+    fun setEnvironmentBrightness(brightness: Float) {
+        emitSignal("brightness_changed", brightness)
+    }
+
     override fun getPluginSignals(): Set<org.godotengine.godot.plugin.SignalInfo> {
         return setOf(
             org.godotengine.godot.plugin.SignalInfo("load_vrm_requested", String::class.java),
             org.godotengine.godot.plugin.SignalInfo("load_anim_requested", String::class.java),
             org.godotengine.godot.plugin.SignalInfo("speaking_changed", Boolean::class.javaObjectType),
             org.godotengine.godot.plugin.SignalInfo("camera_lock_changed", Boolean::class.javaObjectType),
-            org.godotengine.godot.plugin.SignalInfo("camera_init_requested", Float::class.javaObjectType, Float::class.javaObjectType, Float::class.javaObjectType)
+            org.godotengine.godot.plugin.SignalInfo("camera_init_requested", Float::class.javaObjectType, Float::class.javaObjectType, Float::class.javaObjectType),
+            org.godotengine.godot.plugin.SignalInfo("brightness_changed", Float::class.javaObjectType)
         )
     }
 }

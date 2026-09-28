@@ -56,6 +56,7 @@ fun VrmScreen(viewModel: MainViewModel) {
     val showStats    by viewModel.showPerformanceStats.collectAsStateWithLifecycle()
     val selectedImage by viewModel.selectedImagePath.collectAsStateWithLifecycle()
     val isMultimodal by viewModel.isMultimodal.collectAsStateWithLifecycle()
+    val environmentBrightness by viewModel.environmentBrightness.collectAsStateWithLifecycle()
 
     val cameraData   = remember { viewModel.loadCameraPosition() }
 
@@ -81,6 +82,7 @@ fun VrmScreen(viewModel: MainViewModel) {
         cameraData = cameraData,
         selectedImage = selectedImage,
         isMultimodal = isMultimodal,
+        environmentBrightness = environmentBrightness,
         onSendMessage = { viewModel.sendMessage(it) },
         onToggleMic = { viewModel.toggleMic() },
         onToggleCameraLock = { viewModel.toggleCameraLock() },
@@ -118,6 +120,7 @@ fun VrmScreenContent(
     cameraData: FloatArray?,
     selectedImage: String?,
     isMultimodal: Boolean,
+    environmentBrightness: Float,
     onSendMessage: (String) -> Unit,
     onToggleMic: () -> Unit,
     onToggleCameraLock: () -> Unit,
@@ -226,6 +229,7 @@ fun VrmScreenContent(
                     idleAnimPath = idleAnimUrl,
                     isSpeaking = isSpeaking,
                     isCameraLocked = isCameraLocked,
+                    environmentBrightness = environmentBrightness,
                     isGenerating = isGenerating,
                     initialCameraData = cameraData,
                     modifier = Modifier.fillMaxSize(),
