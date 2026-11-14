@@ -19,7 +19,8 @@ object ModelConfig {
         val isSpecialist: Boolean = false,
         val isMultimodal: Boolean = false,
         val mmprojUrl: String? = null,
-        val mmprojFilename: String? = null
+        val mmprojFilename: String? = null,
+        val isNpuCompatible: Boolean = false
     )
 
     val LLM_VARIANTS = listOf(
@@ -32,7 +33,8 @@ object ModelConfig {
             filename = "qwen2.5-7b-instruct-q4_k_m.gguf",
             subDir = "models/qwen2.5-7b-instruct",
             isReasoning = false,
-            isRecommended = false
+            isRecommended = false,
+            isNpuCompatible = false
         ),
         ModelVariant(
             id = "qwen2.5-omni-3b",
@@ -46,11 +48,12 @@ object ModelConfig {
             isRecommended = true,
             isMultimodal = true,
             mmprojUrl = "https://huggingface.co/unsloth/Qwen2.5-Omni-3B-GGUF/resolve/main/mmproj-F16.gguf",
-            mmprojFilename = "mmproj-omni-f16.gguf"
+            mmprojFilename = "mmproj-omni-f16.gguf",
+            isNpuCompatible = false
         ),
         ModelVariant(
             id = "qwen3-vl-4b-instruct",
-            displayName = "Qwen 3 VL 4B",
+            displayName = "Qwen 3 VL 4B (Q4_0)",
             description = "Multimodal-ready and highly efficient instruction-tuned model.",
             sizeLabel = "~2.6 GB",
             url = "https://huggingface.co/unsloth/Qwen3-VL-4B-Instruct-GGUF/resolve/main/Q4_0.gguf",
@@ -58,7 +61,8 @@ object ModelConfig {
             subDir = "models/qwen3-vl-4b-instruct",
             isReasoning = false,
             isRecommended = false,
-            isMultimodal = true
+            isMultimodal = true,
+            isNpuCompatible = true
         ),
         ModelVariant(
             id = "qwen3-4b-instruct",
@@ -69,18 +73,20 @@ object ModelConfig {
             filename = "qwen3-4b-instruct-q4_k_m.gguf",
             subDir = "models/qwen3-4b-instruct",
             isReasoning = false,
-            isRecommended = false
+            isRecommended = false,
+            isNpuCompatible = false
         ),
         ModelVariant(
             id = "qwen2.5-3b-instruct",
-            displayName = "Qwen 2.5 3B Instruct",
-            description = "Lightweight, very fast, and extremely stable.",
+            displayName = "Qwen 2.5 3B Instruct (Q4_0)",
+            description = "Lightweight, fast, stable, and NPU-compatible Q4_0 quantized model.",
             sizeLabel = "~1.9 GB",
-            url = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
-            filename = "qwen2.5-3b-instruct-q4_k_m.gguf",
-            subDir = "models/qwen2.5-3b-instruct",
+            url = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_0.gguf",
+            filename = "qwen2.5-3b-instruct-q4_0.gguf",
+            subDir = "models/qwen2.5-3b-instruct-q4_0",
             isReasoning = false,
-            isRecommended = true
+            isRecommended = true,
+            isNpuCompatible = true
         ),
         ModelVariant(
             id = "qwen3.5-4b-reasoning",

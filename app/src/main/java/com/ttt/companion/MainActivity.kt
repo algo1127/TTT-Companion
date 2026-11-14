@@ -101,7 +101,10 @@ class MainActivity : FragmentActivity(), GodotHost {
 
                 if (downloadState == DownloadState.Done || downloadState == DownloadState.AlreadyHave) {
                     if (appMode == MainViewModel.AppMode.UNSET) {
-                        AppModeSelectionScreen(onModeSelected = { viewModel.setAppMode(it) })
+                        AppModeSelectionScreen(
+                            viewModel = viewModel,
+                            onModeSelected = { viewModel.setAppMode(it) }
+                        )
                     } else {
                         Box(modifier = Modifier.fillMaxSize()) {
                             // Always keep the active chat mode in background

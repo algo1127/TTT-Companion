@@ -88,7 +88,7 @@ dependencies {
     implementation("io.github.ljcamargo:llamacpp-kotlin:0.4.0")
     implementation("com.github.k2-fsa:sherpa-onnx:v1.13.0")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("com.qualcomm.qti:geniex-android:0.4.0")
+    implementation("com.qualcomm.qti:geniex-android:0.8.0")
 
 
 

@@ -9,6 +9,7 @@ import com.ttt.companion.audio.AudioDownloadManager
 import com.ttt.companion.audio.SttService
 import com.ttt.companion.audio.TtsService
 import com.ttt.companion.audio.VoiceRecorder
+import com.ttt.companion.llm.ComputeMode
 import com.ttt.companion.llm.DownloadState
 import com.ttt.companion.llm.LlmService
 import com.ttt.companion.llm.ModelDownloader
@@ -134,6 +135,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         com.ttt.companion.llm.ModelConfig.getLlmVariant(_selectedLlmId.value).isMultimodal
     )
     val isMultimodal = _isMultimodal.asStateFlow()
+
+    private val _isNpuSupported = MutableStateFlow(
+        com.ttt.companion.llm.ModelConfig.getLlmVariant(_selectedLlmId.value).isNpuCompatible
+    )
+    val isNpuSupported = _isNpuSupported.asStateFlow()
+
+    private val _computeMode = MutableStateFlow(
+        ComputeMode.fromId(
+            app.getSharedPreferences("llm_prefs", Application.MODE_PRIVATE)
+                .getString("compute_mode", "hybrid") ?: "hybrid"
+        ).let { mode ->
+            val initialVariant = com.ttt.companion.llm.ModelConfig.getLlmVariant(_selectedLlmId.value)
+            if (mode == ComputeMode.NPU && !initialVariant.isNpuCompatible) ComputeMode.HYBRID else mode
+        }
+    )
+    val computeMode = _computeMode.asStateFlow()
+
+    fun setComputeMode(mode: ComputeMode) {
+        val currentVariant = com.ttt.companion.llm.ModelConfig.getLlmVariant(_selectedLlmId.value)
+        val targetMode = if (mode == ComputeMode.NPU && !currentVariant.isNpuCompatible) {
+            ComputeMode.HYBRID
+        } else mode
+
+        if (_computeMode.value == targetMode) return
+        _computeMode.value = targetMode
+        getApplication<Application>().getSharedPreferences("llm_prefs", Application.MODE_PRIVATE)
+            .edit()
+            .putString("compute_mode", targetMode.id)
+            .apply()
+        restartLlm()
+    }
 
     private val _selectedWhisperId = MutableStateFlow(
         app.getSharedPreferences("llm_prefs", Application.MODE_PRIVATE)
@@ -863,8 +895,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun selectLlmModel(id: String) {
         if (_selectedLlmId.value == id) return
         
+        val variant = com.ttt.companion.llm.ModelConfig.getLlmVariant(id)
         _selectedLlmId.value = id
-        _isMultimodal.value = com.ttt.companion.llm.ModelConfig.getLlmVariant(id).isMultimodal
+        _isMultimodal.value = variant.isMultimodal
+        _isNpuSupported.value = variant.isNpuCompatible
+
+        if (_computeMode.value == ComputeMode.NPU && !variant.isNpuCompatible) {
+            _computeMode.value = ComputeMode.HYBRID
+            getApplication<Application>().getSharedPreferences("llm_prefs", Application.MODE_PRIVATE)
+                .edit()
+                .putString("compute_mode", ComputeMode.HYBRID.id)
+                .apply()
+        }
 
         getApplication<Application>().getSharedPreferences("llm_prefs", Application.MODE_PRIVATE)
             .edit()

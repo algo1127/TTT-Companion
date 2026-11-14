@@ -3,6 +3,7 @@ package com.ttt.companion.ui
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,9 +22,32 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ttt.companion.llm.ComputeMode
 
 @Composable
-fun AppModeSelectionScreen(onModeSelected: (MainViewModel.AppMode) -> Unit) {
+fun AppModeSelectionScreen(
+    viewModel: MainViewModel,
+    onModeSelected: (MainViewModel.AppMode) -> Unit
+) {
+    val selectedComputeMode by viewModel.computeMode.collectAsStateWithLifecycle()
+    val isNpuSupported by viewModel.isNpuSupported.collectAsStateWithLifecycle()
+
+    AppModeSelectionContent(
+        selectedComputeMode = selectedComputeMode,
+        isNpuSupported = isNpuSupported,
+        onComputeModeSelected = { viewModel.setComputeMode(it) },
+        onModeSelected = onModeSelected
+    )
+}
+
+@Composable
+fun AppModeSelectionContent(
+    selectedComputeMode: ComputeMode,
+    isNpuSupported: Boolean,
+    onComputeModeSelected: (ComputeMode) -> Unit,
+    onModeSelected: (MainViewModel.AppMode) -> Unit
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -36,8 +60,8 @@ fun AppModeSelectionScreen(onModeSelected: (MainViewModel.AppMode) -> Unit) {
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(32.dp),
-            modifier = Modifier.padding(32.dp)
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+            modifier = Modifier.padding(24.dp)
         ) {
             Text(
                 text = "CHOOSE YOUR EXPERIENCE",
@@ -47,6 +71,89 @@ fun AppModeSelectionScreen(onModeSelected: (MainViewModel.AppMode) -> Unit) {
                 letterSpacing = 4.sp
             )
 
+            // --- Compute Unit Mode Selector ---
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.White.copy(alpha = 0.04f))
+                    .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "EXECUTION BACKEND",
+                    color = Color(0xFF6699FF),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.sp
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.3f))
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ComputeMode.entries.forEach { mode ->
+                        val isSelected = selectedComputeMode == mode
+                        val isEnabled = mode != ComputeMode.NPU || isNpuSupported
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .then(
+                                    if (isSelected && isEnabled) {
+                                        Modifier.background(
+                                            Brush.horizontalGradient(
+                                                listOf(Color(0xFF6699FF), Color(0xFF3366CC))
+                                            )
+                                        )
+                                    } else {
+                                        Modifier.background(Color.Transparent)
+                                    }
+                                )
+                                .clickable(enabled = isEnabled) { onComputeModeSelected(mode) }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = mode.displayName,
+                                color = when {
+                                    !isEnabled -> Color.Gray.copy(alpha = 0.35f)
+                                    isSelected -> Color.White
+                                    else -> Color.Gray
+                                },
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 12.sp,
+                                letterSpacing = 1.sp
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                val descriptionText = if (!isNpuSupported && selectedComputeMode == ComputeMode.NPU) {
+                    "NPU requires a Q4_0 model variant (e.g. Qwen 2.5 3B Q4_0)"
+                } else {
+                    selectedComputeMode.description
+                }
+
+                Text(
+                    text = descriptionText,
+                    color = if (!isNpuSupported && selectedComputeMode == ComputeMode.NPU) Color(0xFFFF6666) else Color.LightGray.copy(alpha = 0.8f),
+                    fontSize = 11.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+
+            // --- 2D / 3D Mode Cards ---
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -83,11 +190,10 @@ private fun ModeCard(
     onClick: () -> Unit
 ) {
     var isHovered by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (isHovered) 1.05f else 1f, label = "scale")
 
     Surface(
         modifier = modifier
-            .height(200.dp)
+            .height(180.dp)
             .shadow(if (isHovered) 20.dp else 0.dp, shape = RoundedCornerShape(16.dp), spotColor = color)
             .clickable { onClick() },
         shape = RoundedCornerShape(16.dp),
@@ -97,7 +203,7 @@ private fun ModeCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(20.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -105,21 +211,21 @@ private fun ModeCard(
                 imageVector = icon,
                 contentDescription = null,
                 tint = color,
-                modifier = Modifier.size(48.dp)
+                modifier = Modifier.size(40.dp)
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = title,
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
-                fontSize = 16.sp
+                fontSize = 15.sp
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = description,
                 color = Color.Gray,
                 fontSize = 11.sp,
-                lineHeight = 16.sp,
+                lineHeight = 15.sp,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
         }

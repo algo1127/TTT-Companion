@@ -54,21 +54,40 @@ class GenieXEngine(private val context: Context) : LlmEngine {
             val modelFile = File(profile.modelPath)
             if (!modelFile.exists()) return LlmService.LoadState.Error("Model file not found")
 
-            currentComputeUnit = "GPU"
+            val prefs = context.getSharedPreferences("llm_prefs", Context.MODE_PRIVATE)
+            val modeId = prefs.getString("compute_mode", "hybrid") ?: "hybrid"
+            val computeMode = ComputeMode.fromId(modeId)
+
+            currentComputeUnit = when (computeMode) {
+                ComputeMode.CPU -> "CPU"
+                ComputeMode.GPU -> "GPU"
+                ComputeMode.NPU -> "Snapdragon NPU"
+                ComputeMode.HYBRID -> "Hybrid (HTP + CPU)"
+            }
+
+            val perfCores = CpuUtils.getPerformanceCoreCount()
+
+            val isNpuMode = computeMode == ComputeMode.NPU
+            val batchSize = 64
+            val uBatchSize = 32
+            val maxContext = if (isNpuMode) 2048 else contextSize
+            val threads = if (isNpuMode) 4 else perfCores
 
             val modelConfig = GenieModelConfig(
-                nCtx = contextSize,
-                nGpuLayers = -1,
-                nBatch = 512,
-                nUBatch = 128
+                nCtx = maxContext,
+                nThreads = threads,
+                nThreadsBatch = threads,
+                nGpuLayers = computeMode.nGpuLayersParam,
+                nBatch = batchSize,
+                nUBatch = uBatchSize
             )
-            Log.d("GenieXEngine", "Initializing on GPU with nCtx=$contextSize")
+            Log.d("GenieXEngine", "Initializing GenieX [${computeMode.displayName}] with model='${modelFile.name}', nCtx=$maxContext, nBatch=$batchSize, nUBatch=$uBatchSize, nThreads=$threads, computeUnit='${computeMode.computeUnitParam}', nGpuLayers=${computeMode.nGpuLayersParam}")
             
             val createInput = LlmCreateInput(
                 model_path = modelFile.absolutePath,
                 config = modelConfig,
                 runtime_id = GenieXSdk.PLUGIN_ID_LLAMA_CPP,
-                compute_unit = "gpu"
+                compute_unit = computeMode.computeUnitParam
             )
 
             val result = LlmWrapper.builder()
