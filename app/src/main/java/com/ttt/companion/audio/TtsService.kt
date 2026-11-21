@@ -15,7 +15,7 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.File
 
 /**
- * Text-to-speech using sherpa-onnx with the Kokoro v0.19 model.
+ * Text-to-speech using sherpa-onnx with the Kokoro v0.19 model and Voice FX DSP.
  */
 class TtsService(private val context: Context) {
 
@@ -38,6 +38,9 @@ class TtsService(private val context: Context) {
     private var queueSampleRate = 24000
     private var currentVoiceId = 0
     private var currentSpeed = 1.0f
+    private var currentPitch = 1.0f
+    private var currentFormant = 1.0f
+    private var currentDrive = 0.2f
 
     sealed class LoadState {
         data object Idle    : LoadState()
@@ -47,12 +50,12 @@ class TtsService(private val context: Context) {
     }
 
     /**
-     * Load the Kokoro ONNX model, optionally creating a blended voice.
+     * Load the Kokoro ONNX model, optionally creating an N-way blended voice recipe.
      */
     suspend fun init(
         referenceWavPath: String, 
         lang: String = "en-us",
-        blend: BlendConfig? = null
+        recipe: VoiceRecipe? = null
     ): LoadState = withContext(Dispatchers.IO) {
         try {
             val modelDir    = File(context.filesDir, AudioConfig.TTS_DIR)
@@ -80,16 +83,16 @@ class TtsService(private val context: Context) {
                 untar(dataTarFile, modelDir)
             }
 
-            // Handle Voice Blending if requested
+            // Handle N-way Voice Blending if requested
             var activeVoicesPath = voicesFile.absolutePath
             Log.d(TAG, "Voices file size: ${voicesFile.length()} bytes")
 
-            if (blend != null) {
+            if (recipe != null) {
                 try {
                     val customVoicesFile = File(modelDir, "voices_custom.bin")
-                    createBlendedVoices(voicesFile, customVoicesFile, blend)
+                    blendVoices(voicesFile, customVoicesFile, recipe, targetSid = 0)
                     activeVoicesPath = customVoicesFile.absolutePath
-                    Log.i(TAG, "Custom blended voice created at SID ${blend.customSid}")
+                    Log.i(TAG, "N-way blended voice created at SID 0")
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to blend voices, using original", e)
                 }
@@ -130,50 +133,29 @@ class TtsService(private val context: Context) {
         }
     }
 
-    private fun createBlendedVoices(source: File, target: File, blend: BlendConfig) {
-        val originalBytes = source.readBytes()
-        // Kokoro v0.19 has 51 speakers (0 to 50).
-        val speakerCount = 51 
-        val vectorSize = originalBytes.size / speakerCount 
-        
-        Log.d(TAG, "Blending. File size: ${originalBytes.size}, Speakers: $speakerCount, Vector: $vectorSize bytes")
+    data class VoiceRecipe(val weights: Map<Int, Float>)   // sid -> weight
 
-        val offsetA = blend.voiceASid * vectorSize
-        val offsetB = blend.voiceBSid * vectorSize
-        val offsetTarget = blend.customSid * vectorSize 
-        
-        if (offsetA + vectorSize > originalBytes.size || 
-            offsetB + vectorSize > originalBytes.size ||
-            offsetTarget + vectorSize > originalBytes.size) {
-            throw Exception("Voice ID out of range for blending")
-        }
-
-        val ratioA = blend.ratio
-        val ratioB = 1.0f - ratioA
-
-        val workingBytes = originalBytes.copyOf()
+    private fun blendVoices(source: File, target: File, recipe: VoiceRecipe, targetSid: Int) {
+        val bytes = source.readBytes()
+        require(bytes.size % 522_240 == 0) { "Not a Kokoro voices.bin" }
+        val vectorSize = 522_240
         val floatCount = vectorSize / 4
-        for (i in 0 until floatCount) {
-            val byteIdx = i * 4
-            val valA = java.nio.ByteBuffer.wrap(originalBytes, offsetA + byteIdx, 4)
-                .order(java.nio.ByteOrder.LITTLE_ENDIAN).float
-            val valB = java.nio.ByteBuffer.wrap(originalBytes, offsetB + byteIdx, 4)
-                .order(java.nio.ByteOrder.LITTLE_ENDIAN).float
-            
-            val mixed = (valA * ratioA) + (valB * ratioB)
-            
-            java.nio.ByteBuffer.wrap(workingBytes, offsetTarget + byteIdx, 4)
-                .order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(mixed)
-        }
-        target.writeBytes(workingBytes)
-    }
+        val total = recipe.weights.values.sum()
+        require(total > 0f) { "weights must sum > 0" }
 
-    data class BlendConfig(
-        val voiceASid: Int,
-        val voiceBSid: Int,
-        val ratio: Float,
-        val customSid: Int
-    )
+        val src = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val out = bytes.copyOf()
+        val dst = java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+
+        for (i in 0 until floatCount) {
+            var acc = 0f
+            for ((sid, w) in recipe.weights) {
+                acc += src.getFloat(sid * vectorSize + i * 4) * (w / total)
+            }
+            dst.putFloat(targetSid * vectorSize + i * 4, acc)
+        }
+        target.writeBytes(out)
+    }
 
     private fun untar(tarBz2File: File, targetDir: File) {
         tarBz2File.inputStream().use { fis ->
@@ -197,7 +179,7 @@ class TtsService(private val context: Context) {
         }
     }
 
-    suspend fun speak(text: String, voiceId: Int = 0, speed: Float = 1.0f, pitch: Float = 1.0f) = withContext(Dispatchers.IO) {
+    suspend fun speak(text: String, voiceId: Int = 0, speed: Float = 1.0f, pitch: Float = 1.0f, formant: Float = 1.0f, drive: Float = 0.2f) = withContext(Dispatchers.IO) {
         val engine = tts ?: run {
             Log.e(TAG, "speak() called before init()")
             return@withContext
@@ -205,7 +187,7 @@ class TtsService(private val context: Context) {
 
         try {
             stopFlag = false
-            Log.d(TAG, "Generating TTS for: \"$text\" (voice=$voiceId, speed=$speed, pitch=$pitch)")
+            Log.d(TAG, "Generating TTS for: \"$text\" (voice=$voiceId, speed=$speed, pitch=$pitch, formant=$formant)")
             val audio = engine.generate(text = text, sid = voiceId, speed = speed)
             
             if (stopFlag) {
@@ -213,18 +195,22 @@ class TtsService(private val context: Context) {
                 return@withContext
             }
 
-            Log.d(TAG, "TTS done — ${audio.samples.size} samples @ ${audio.sampleRate} Hz")
-            playPcm(audio.samples, audio.sampleRate, pitch = pitch)
+            val processed = AudioDsp.processVoice(audio.samples, audio.sampleRate, VoiceCfg(pitch = pitch, formant = formant, drive = drive))
+            Log.d(TAG, "TTS done — ${processed.size} samples @ ${audio.sampleRate} Hz")
+            playPcm(processed, audio.sampleRate)
         } catch (e: Exception) {
             Log.e(TAG, "TTS speak error", e)
         }
     }
 
-    suspend fun enqueue(text: String, voiceId: Int = 0, speed: Float = 1.0f) = withContext(Dispatchers.IO) {
+    suspend fun enqueue(text: String, voiceId: Int = 0, speed: Float = 1.0f, pitch: Float = 1.0f, formant: Float = 1.0f, drive: Float = 0.2f) = withContext(Dispatchers.IO) {
         synchronized(textQueue) {
             textQueue.add(text)
             currentVoiceId = voiceId
             currentSpeed = speed
+            currentPitch = pitch
+            currentFormant = formant
+            currentDrive = drive
         }
         
         if (!isProcessingQueue) {
@@ -246,9 +232,10 @@ class TtsService(private val context: Context) {
                     val engine = tts ?: continue
                     Log.d(TAG, "Synthesizing: \"$text\"")
                     val audio = engine.generate(text = text, sid = currentVoiceId, speed = currentSpeed)
+                    val processed = AudioDsp.processVoice(audio.samples, audio.sampleRate, VoiceCfg(pitch = currentPitch, formant = currentFormant, drive = currentDrive))
                     
                     synchronized(audioQueue) {
-                        audioQueue.add(audio.samples)
+                        audioQueue.add(processed)
                         queueSampleRate = audio.sampleRate
                     }
                     Log.d(TAG, "Synthesis complete. Queue size: ${audioQueue.size}")
@@ -274,7 +261,7 @@ class TtsService(private val context: Context) {
                 }
                 
                 if (samples != null) {
-                    playPcm(samples, queueSampleRate, pitch = pitch)
+                    playPcm(samples, queueSampleRate)
                     playedCount++
                 } else {
                     if (System.currentTimeMillis() - startWaitTime > 15000) {
@@ -291,7 +278,7 @@ class TtsService(private val context: Context) {
         }
     }
 
-    private fun playPcm(samples: FloatArray, sampleRate: Int, pitch: Float = 1.0f) {
+    private fun playPcm(samples: FloatArray, sampleRate: Int) {
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -309,16 +296,6 @@ class TtsService(private val context: Context) {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setBufferSizeInBytes(samples.size * 4)
             .build()
-
-        if (pitch != 1.0f) {
-            try {
-                val params = track.playbackParams
-                params.pitch = pitch
-                track.playbackParams = params
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to set pitch: ${e.message}")
-            }
-        }
 
         currentTrack = track
         track.play()

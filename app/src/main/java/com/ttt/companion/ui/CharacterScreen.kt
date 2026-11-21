@@ -10,6 +10,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,10 +33,17 @@ fun CharacterScreen(viewModel: MainViewModel) {
     val voiceLang by viewModel.customVoiceLang.collectAsStateWithLifecycle()
     val speed by viewModel.ttsSpeed.collectAsStateWithLifecycle()
     val pitch by viewModel.ttsPitch.collectAsStateWithLifecycle()
+    val formant by viewModel.ttsFormant.collectAsStateWithLifecycle()
     val initialUseBlend by viewModel.useBlending.collectAsStateWithLifecycle()
     val initialVoiceA by viewModel.voiceA.collectAsStateWithLifecycle()
     val initialVoiceB by viewModel.voiceB.collectAsStateWithLifecycle()
     val initialBlendRatio by viewModel.blendRatio.collectAsStateWithLifecycle()
+
+    val vrmLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { viewModel.importCustomVrm(it.toString()) }
+    }
 
     CharacterScreenContent(
         initialName = name,
@@ -44,16 +52,23 @@ fun CharacterScreen(viewModel: MainViewModel) {
         initialVoiceLang = voiceLang,
         initialSpeed = speed,
         initialPitch = pitch,
+        initialFormant = formant,
         initialUseBlend = initialUseBlend,
         initialVoiceA = initialVoiceA,
         initialVoiceB = initialVoiceB,
         initialBlendRatio = initialBlendRatio,
         onBackClick = { viewModel.setScreen(MainViewModel.Screen.VRM) },
         onResetClick = { viewModel.resetCharacterSettings() },
-        onSaveClick = { n, p, v, l, s, pi, ub, va, vb, r -> 
-            viewModel.saveCharacterSettings(n, p, v, l, s, pi, ub, va, vb, r) 
+        onSaveClick = { n, p, v, l, s, pi, f, ub, va, vb, r -> 
+            viewModel.saveCharacterSettings(n, p, v, l, s, pi, f, ub, va, vb, r) 
         },
-        onPreviewVoice = { sid, lang -> viewModel.previewVoice(sid, lang) }
+        onPreviewVoice = { sid, lang -> viewModel.previewVoice(sid, lang) },
+        onSpeedChange = { viewModel.setTtsSpeed(it) },
+        onPitchChange = { viewModel.setTtsPitch(it) },
+        onFormantChange = { viewModel.setTtsFormant(it) },
+        onBlendRatioChange = { viewModel.setBlendRatio(it) },
+        onPreviewCurrentTts = { viewModel.previewCurrentTts() },
+        onImportVrmClick = { vrmLauncher.launch(arrayOf("*/*")) }
     )
 }
 
@@ -66,14 +81,21 @@ fun CharacterScreenContent(
     initialVoiceLang: String,
     initialSpeed: Float,
     initialPitch: Float,
+    initialFormant: Float,
     initialUseBlend: Boolean,
     initialVoiceA: Int,
     initialVoiceB: Int,
     initialBlendRatio: Float,
     onBackClick: () -> Unit,
     onResetClick: () -> Unit,
-    onSaveClick: (String, String, Int, String, Float, Float, Boolean, Int, Int, Float) -> Unit,
-    onPreviewVoice: (Int, String) -> Unit
+    onSaveClick: (String, String, Int, String, Float, Float, Float, Boolean, Int, Int, Float) -> Unit,
+    onPreviewVoice: (Int, String) -> Unit,
+    onSpeedChange: (Float) -> Unit,
+    onPitchChange: (Float) -> Unit,
+    onFormantChange: (Float) -> Unit,
+    onBlendRatioChange: (Float) -> Unit,
+    onPreviewCurrentTts: () -> Unit,
+    onImportVrmClick: () -> Unit
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
     var promptBody by remember(initialPrompt) { mutableStateOf(initialPrompt) }
@@ -81,6 +103,7 @@ fun CharacterScreenContent(
     var voiceLang by remember(initialVoiceLang) { mutableStateOf(initialVoiceLang) }
     var speed by remember(initialSpeed) { mutableFloatStateOf(initialSpeed) }
     var pitch by remember(initialPitch) { mutableFloatStateOf(initialPitch) }
+    var formant by remember(initialFormant) { mutableFloatStateOf(initialFormant) }
     
     var useBlend by remember(initialUseBlend) { mutableStateOf(initialUseBlend) }
     var voiceA by remember(initialVoiceA) { mutableIntStateOf(initialVoiceA) }
@@ -176,6 +199,25 @@ fun CharacterScreenContent(
                     ),
                     singleLine = true
                 )
+            }
+
+            SettingsSection(title = "3D Avatar (VRM)") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Import a custom .vrm model to use as your avatar without rebuilding the app.",
+                        color = Color.Gray,
+                        fontSize = 13.sp
+                    )
+                    Button(
+                        onClick = onImportVrmClick,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.1f))
+                    ) {
+                        Icon(Icons.Default.Upload, null, modifier = Modifier.size(16.dp), tint = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Upload Custom VRM", color = Color.White)
+                    }
+                }
             }
 
             SettingsSection(title = "TTS Voice") {
@@ -306,7 +348,10 @@ fun CharacterScreenContent(
                             }
                             Slider(
                                 value = blendRatio,
-                                onValueChange = { blendRatio = it },
+                                onValueChange = { 
+                                    blendRatio = it
+                                    onBlendRatioChange(it)
+                                },
                                 valueRange = 0f..1f,
                                 colors = SliderDefaults.colors(thumbColor = Color(0xFFB0C8FF))
                             )
@@ -333,7 +378,10 @@ fun CharacterScreenContent(
                         }
                         Slider(
                             value = speed,
-                            onValueChange = { speed = it },
+                            onValueChange = { 
+                                speed = it
+                                onSpeedChange(it)
+                            },
                             valueRange = 0.8f..1.5f,
                             steps = 7,
                             colors = SliderDefaults.colors(thumbColor = Color(0xFF6699FF))
@@ -346,11 +394,39 @@ fun CharacterScreenContent(
                         }
                         Slider(
                             value = pitch,
-                            onValueChange = { pitch = it },
-                            valueRange = 0.5f..1.5f,
+                            onValueChange = { 
+                                pitch = it
+                                onPitchChange(it)
+                            },
+                            valueRange = 0.90f..1.10f,
                             steps = 20,
                             colors = SliderDefaults.colors(thumbColor = Color(0xFFFF6666))
                         )
+                    }
+                    Column {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Formant (Body / Size)", color = Color.White, fontSize = 14.sp)
+                            Text("${"%.2f".format(formant)}x", color = Color(0xFF66FF99), fontWeight = FontWeight.Bold)
+                        }
+                        Slider(
+                            value = formant,
+                            onValueChange = { 
+                                formant = it
+                                onFormantChange(it)
+                            },
+                            valueRange = 0.85f..1.15f,
+                            steps = 30,
+                            colors = SliderDefaults.colors(thumbColor = Color(0xFF66FF99))
+                        )
+                    }
+                    Button(
+                        onClick = onPreviewCurrentTts,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6699FF))
+                    ) {
+                        Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp), tint = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Test Voice Settings", color = Color.White)
                     }
                 }
             }
@@ -380,7 +456,7 @@ fun CharacterScreenContent(
                 Button(onClick = onResetClick, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.1f)), shape = RoundedCornerShape(12.dp)) {
                     Icon(Icons.Default.Restore, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Reset")
                 }
-                Button(onClick = { onSaveClick(name, promptBody, voiceId, voiceLang, speed, pitch, useBlend, voiceA, voiceB, blendRatio) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6699FF)), shape = RoundedCornerShape(12.dp)) {
+                Button(onClick = { onSaveClick(name, promptBody, voiceId, voiceLang, speed, pitch, formant, useBlend, voiceA, voiceB, blendRatio) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6699FF)), shape = RoundedCornerShape(12.dp)) {
                     Icon(Icons.Default.Save, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Save & Restart")
                 }
             }
@@ -414,7 +490,7 @@ private fun VoiceSelector(label: String, voices: List<Pair<String, Int>>, curren
 @Composable
 fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column {
-        Text(text = title.uppercase(), color = Color(0xFF6699FF), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
+        Text(title.uppercase(), color = Color(0xFF6699FF), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
         Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(PANEL_BG).padding(16.dp)) {
             content()
         }

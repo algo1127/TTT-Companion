@@ -232,16 +232,20 @@ func _on_load_vrm_requested(path: String):
 
 	var vrm_loader = VRMLoaderScript.new()
 
+	# Unload old avatar first to prevent node/skeleton conflicts
+	if avatar:
+		avatar.queue_free()
+		avatar = null
+
 	# Execute the addon's internal matrix-safe binding routine
 	# This automatically processes skins, blendshapes, and springbones securely
 	var avatar_node = vrm_loader.load_vrm_from_path(path)
 
 	if avatar_node == null:
 		print("Error: The VRM Loader returned an empty or corrupted asset.")
+		var plugin_err = Engine.get_singleton("GodotVrmPlugin")
+		if plugin_err: plugin_err.onVrmLoaded()
 		return
-
-	if avatar:
-		avatar.queue_free()
 
 	avatar = avatar_node
 
@@ -289,6 +293,24 @@ func _on_load_vrm_requested(path: String):
 
 	print("[Godot] Avatar structure:")
 	_print_tree(avatar, "  ")
+
+	# Check for embedded VRM animations in the imported model
+	var embedded_anim_player: AnimationPlayer = _find_animation_player(avatar)
+	if embedded_anim_player:
+		var anim_list = embedded_anim_player.get_animation_list()
+		if anim_list.size() > 0:
+			print("[Godot] Embedded animations found in VRM: ", anim_list)
+			var target_anim = anim_list[0]
+			for a in anim_list:
+				var a_lower = a.to_lower()
+				if a_lower.contains("idle") or a_lower.contains("wait") or a_lower.contains("loop") or a_lower.contains("default") or a_lower.contains("pose"):
+					target_anim = a
+					break
+			var anim_obj = embedded_anim_player.get_animation(target_anim)
+			if anim_obj:
+				anim_obj.loop_mode = Animation.LOOP_LINEAR
+				embedded_anim_player.play(target_anim)
+				print("[Godot] Playing embedded VRM animation: ", target_anim)
 
 	# Notify Kotlin
 	var plugin = Engine.get_singleton("GodotVrmPlugin")

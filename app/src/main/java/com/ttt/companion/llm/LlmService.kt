@@ -322,6 +322,27 @@ class LlmService(private val context: Context) {
             activity?.window?.setSustainedPerformanceMode(false)
             initialResult
         } catch (e: Exception) {
+            Log.e("LlmService", "Prediction error on engine ${engine.engineName}: ${e.message}")
+            if (!currentIsCpu) {
+                Log.w("LlmService", "GPU engine error — automatically failing over to CPU engine (Llama.cpp)...")
+                engine.unload()
+                engine = getEngine(forceCpu = true)
+                lastProfile?.let { engine.loadModel(it, lastContextSize) }
+                return chat(
+                    history = history,
+                    systemPrompt = systemPrompt,
+                    characterId = characterId,
+                    userName = userName,
+                    forceCpu = true,
+                    forceReasoning = forceReasoning,
+                    reasoningThreshold = reasoningThreshold,
+                    nudgeType = nudgeType,
+                    useOfficialNudge = useOfficialNudge,
+                    onSentenceComplete = onSentenceComplete,
+                    imagePath = imagePath,
+                    maxImageDim = maxImageDim
+                )
+            }
             if (result.contains("<think>") && !result.contains("</think>")) {
                  resumeAfterWatchdog(result)
             } else {

@@ -10,8 +10,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.fragment.app.FragmentActivity
-import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -85,12 +83,6 @@ class MainActivity : FragmentActivity(), GodotHost {
         if (!viewModel.hasMicPermission) {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
-
-        lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStop(owner: LifecycleOwner) {
-                viewModel.endSession()
-            }
-        })
 
         setContent {
             MaterialTheme {

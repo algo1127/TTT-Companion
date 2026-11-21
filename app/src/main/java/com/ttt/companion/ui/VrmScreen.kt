@@ -20,19 +20,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ttt.companion.llm.LlmService
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 // Standard translucent black
 private val PANEL_BG = Color(0xCC000000)
@@ -139,6 +135,15 @@ fun VrmScreenContent(
     var expanded     by remember { mutableStateOf(false) }
     var inputText    by remember { mutableStateOf("") }
     val listState    = rememberLazyListState()
+
+    val panelHeight by animateDpAsState(
+        targetValue = if (expanded) 300.dp else 0.dp,
+        animationSpec = spring(
+            dampingRatio = 0.85f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "panelHeight"
+    )
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -301,17 +306,30 @@ fun VrmScreenContent(
             Column(
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(PANEL_BG)
             ) {
-                Box(modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
-                    detectVerticalDragGestures { _, dragAmount ->
-                        if (dragAmount < -15) expanded = true
-                        if (dragAmount > 15) expanded = false
-                    }
-                }.clickable { expanded = !expanded }.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                    Box(modifier = Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = if (expanded) 0.5f else 0.3f)))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures { _, dragAmount ->
+                                if (dragAmount < -10) expanded = true
+                                if (dragAmount > 10) expanded = false
+                            }
+                        }
+                        .clickable { expanded = !expanded }
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(40.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White.copy(alpha = if (panelHeight > 10.dp) 0.5f else 0.3f))
+                    )
                 }
 
                 // Image Preview if selected
-                if (selectedImage != null && expanded) {
+                if (selectedImage != null && panelHeight > 10.dp) {
                     Box(
                         modifier = Modifier
                             .padding(16.dp)
@@ -329,73 +347,80 @@ fun VrmScreenContent(
                     }
                 }
 
-                AnimatedVisibility(visible = expanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp).padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        contentPadding = PaddingValues(vertical = 8.dp)
+                if (panelHeight > 2.dp) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(panelHeight)
+                            .alpha((panelHeight / 300.dp).coerceIn(0f, 1f))
                     ) {
-                        items(messages) { msg ->
-                            val isUser = msg.role == "user"
-                            
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = "${if (isUser) userName else characterName}: ${msg.content}", 
-                                    color = if (isUser) Color.White else Color(0xFFB0C8FF), 
-                                    fontSize = 13.sp, 
-                                    modifier = Modifier.fillMaxWidth(), 
-                                    textAlign = if (isUser) TextAlign.End else TextAlign.Start
-                                )
-                                if (isUser && msg.hasImage) {
-                                    Icon(
-                                        Icons.Default.Image, 
-                                        null, 
-                                        tint = Color(0xFF6699FF), 
-                                        modifier = Modifier.size(16.dp).align(Alignment.End).padding(top = 2.dp, bottom = 2.dp)
-                                    )
-                                }
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            contentPadding = PaddingValues(vertical = 8.dp)
+                        ) {
+                            items(messages) { msg ->
+                                val isUser = msg.role == "user"
                                 
-                                if (!isUser && showStats && msg.performanceStats != null) {
-                                    var showDetail by remember { mutableStateOf(false) }
-                                    if (showDetail) {
-                                        PerformanceStatsDialog(msg.performanceStats) { showDetail = false }
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = "${if (isUser) userName else characterName}: ${msg.content}", 
+                                        color = if (isUser) Color.White else Color(0xFFB0C8FF), 
+                                        fontSize = 13.sp, 
+                                        modifier = Modifier.fillMaxWidth(), 
+                                        textAlign = if (isUser) TextAlign.End else TextAlign.Start
+                                    )
+                                    if (isUser && msg.hasImage) {
+                                        Icon(
+                                            Icons.Default.Image, 
+                                            null, 
+                                            tint = Color(0xFF6699FF), 
+                                            modifier = Modifier.size(16.dp).align(Alignment.End).padding(top = 2.dp, bottom = 2.dp)
+                                        )
                                     }
                                     
-                                    Text(
-                                        text = "${msg.performanceStats.totalTime}ms | ${"%.1f".format(msg.performanceStats.tokensPerSec)} t/s",
-                                        color = Color(0xFF6699FF).copy(alpha = 0.7f),
-                                        fontSize = 9.sp,
-                                        modifier = Modifier
-                                            .align(Alignment.Start)
-                                            .padding(top = 2.dp)
-                                            .clickable { showDetail = true }
-                                    )
+                                    if (!isUser && showStats && msg.performanceStats != null) {
+                                        var showDetail by remember { mutableStateOf(false) }
+                                        if (showDetail) {
+                                            PerformanceStatsDialog(msg.performanceStats) { showDetail = false }
+                                        }
+                                        
+                                        Text(
+                                            text = "${msg.performanceStats.totalTime}ms | ${"%.1f".format(msg.performanceStats.tokensPerSec)} t/s",
+                                            color = Color(0xFF6699FF).copy(alpha = 0.7f),
+                                            fontSize = 9.sp,
+                                            modifier = Modifier
+                                                .align(Alignment.Start)
+                                                .padding(top = 2.dp)
+                                                .clickable { showDetail = true }
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        if (isLoading) {
-                            item {
-                                Text(text = "$characterName is thinking...", color = Color(0xFF6699FF), fontSize = 12.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, modifier = Modifier.alpha(pulseAlpha))
-                            }
-                        }
-                        if (audioState is MainViewModel.AudioState.Speaking) {
-                            item {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = Color(0xFFFF6666), modifier = Modifier.size(14.dp).alpha(pulseAlpha))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(text = "$characterName is speaking...", color = Color(0xFFFF6666), fontSize = 12.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, modifier = Modifier.alpha(pulseAlpha))
+                            if (isLoading) {
+                                item {
+                                    Text(text = "$characterName is thinking...", color = Color(0xFF6699FF), fontSize = 12.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, modifier = Modifier.alpha(pulseAlpha))
                                 }
                             }
-                        }
-                        if (audioState is MainViewModel.AudioState.Recording) {
-                            item {
-                                Text(text = "Listening...", color = Color(0xFFFF4444), fontSize = 12.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, modifier = Modifier.alpha(pulseAlpha))
+                            if (audioState is MainViewModel.AudioState.Speaking) {
+                                item {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = Color(0xFFFF6666), modifier = Modifier.size(14.dp).alpha(pulseAlpha))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(text = "$characterName is speaking...", color = Color(0xFFFF6666), fontSize = 12.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, modifier = Modifier.alpha(pulseAlpha))
+                                    }
+                                }
                             }
-                        }
-                        if (audioState is MainViewModel.AudioState.Transcribing) {
-                            item {
-                                Text(text = "Transcribing...", color = Color(0xFFB0C8FF), fontSize = 12.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, modifier = Modifier.alpha(pulseAlpha))
+                            if (audioState is MainViewModel.AudioState.Recording) {
+                                item {
+                                    Text(text = "Listening...", color = Color(0xFFFF4444), fontSize = 12.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, modifier = Modifier.alpha(pulseAlpha))
+                                }
+                            }
+                            if (audioState is MainViewModel.AudioState.Transcribing) {
+                                item {
+                                    Text(text = "Transcribing...", color = Color(0xFFB0C8FF), fontSize = 12.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, modifier = Modifier.alpha(pulseAlpha))
+                                }
                             }
                         }
                     }

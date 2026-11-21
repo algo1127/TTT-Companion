@@ -118,6 +118,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
     val ttsPitch = _ttsPitch.asStateFlow()
 
+    private val _ttsFormant = MutableStateFlow(
+        app.getSharedPreferences("character_prefs", Application.MODE_PRIVATE)
+            .getFloat("char_tts_formant", 1.0f)
+    )
+    val ttsFormant = _ttsFormant.asStateFlow()
+
     private val _customContextSize = MutableStateFlow(
         app.getSharedPreferences("llm_prefs", Application.MODE_PRIVATE)
             .getInt("llm_context_size", 4096)
@@ -342,6 +348,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val animUrl = VrmAssetHelper.ensureAnim(getApplication<Application>(), "idle")
             _vrmLoadingStatus.value = "Initializing spring-bone physics..."
             _idleAnimUrl.value = animUrl
+
+            // Fallback timeout: clear loading overlay after 3.5s if signal was missed
+            kotlinx.coroutines.delay(3500)
+            if (_vrmLoading.value) {
+                Log.w(TAG, "VRM load timeout fallback — clearing loading overlay")
+                _vrmLoading.value = false
+            }
         }
     }
 
@@ -450,19 +463,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
             Log.d(TAG, "Initializing TTS with lang: ${_customVoiceLang.value} (blend=${_useBlending.value})...")
             
-            val blendConfig = if (_useBlending.value) {
-                TtsService.BlendConfig(
-                    voiceASid = _voiceA.value,
-                    voiceBSid = _voiceB.value,
-                    ratio = _blendRatio.value,
-                    customSid = 0 // Overwrite first slot in temp file
+            val blendRecipe = if (_useBlending.value) {
+                TtsService.VoiceRecipe(
+                    weights = mapOf(
+                        _voiceA.value to _blendRatio.value,
+                        _voiceB.value to (1.0f - _blendRatio.value)
+                    )
                 )
             } else null
 
             val ttsResult = ttsService.init(
                 character.voiceSamplePath, 
                 lang = _customVoiceLang.value,
-                blend = blendConfig
+                recipe = blendRecipe
             )
             withContext(Dispatchers.Main) { _ttsReady.value = ttsResult is TtsService.LoadState.Ready }
         }
@@ -525,7 +538,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 ttsService.enqueue(
                                     text = clean,
                                     voiceId = if (_useBlending.value) 0 else _customVoiceId.value,
-                                    speed = _ttsSpeed.value
+                                    speed = _ttsSpeed.value,
+                                    pitch = _ttsPitch.value,
+                                    formant = _ttsFormant.value
                                 )
                             }
                         }
@@ -567,7 +582,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 text = cleanResponse, 
                                 voiceId = activeVoiceId,
                                 speed = _ttsSpeed.value,
-                                pitch = _ttsPitch.value
+                                pitch = _ttsPitch.value,
+                                formant = _ttsFormant.value
                             )
                         }
                     } finally {
@@ -599,12 +615,58 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // regardless of which list item was clicked.
                 val activeVoiceId = if (_useBlending.value) 0 else voiceId
                 
-                ttsService.speak(phrase, voiceId = activeVoiceId, speed = _ttsSpeed.value, pitch = _ttsPitch.value)
+                ttsService.speak(phrase, voiceId = activeVoiceId, speed = _ttsSpeed.value, pitch = _ttsPitch.value, formant = _ttsFormant.value)
             } finally {
                 _isSpeaking.value = false
                 _audioState.value = AudioState.Idle
             }
         }
+    }
+
+    fun previewCurrentTts() {
+        if (!_ttsReady.value) return
+        viewModelScope.launch {
+            _audioState.value = AudioState.Speaking
+            _isSpeaking.value = true
+            try {
+                val phrase = "Checking in. How do I sound with these settings?"
+                val activeVoiceId = if (_useBlending.value) 0 else _customVoiceId.value
+                ttsService.speak(
+                    phrase, 
+                    voiceId = activeVoiceId, 
+                    speed = _ttsSpeed.value, 
+                    pitch = _ttsPitch.value, 
+                    formant = _ttsFormant.value
+                )
+            } finally {
+                _isSpeaking.value = false
+                _audioState.value = AudioState.Idle
+            }
+        }
+    }
+
+    fun setTtsSpeed(value: Float) {
+        _ttsSpeed.value = value
+        getApplication<Application>().getSharedPreferences("character_prefs", Application.MODE_PRIVATE)
+            .edit().putFloat("char_tts_speed", value).apply()
+    }
+
+    fun setTtsPitch(value: Float) {
+        _ttsPitch.value = value
+        getApplication<Application>().getSharedPreferences("character_prefs", Application.MODE_PRIVATE)
+            .edit().putFloat("char_tts_pitch", value).apply()
+    }
+
+    fun setTtsFormant(value: Float) {
+        _ttsFormant.value = value
+        getApplication<Application>().getSharedPreferences("character_prefs", Application.MODE_PRIVATE)
+            .edit().putFloat("char_tts_formant", value).apply()
+    }
+
+    fun setBlendRatio(value: Float) {
+        _blendRatio.value = value
+        getApplication<Application>().getSharedPreferences("character_prefs", Application.MODE_PRIVATE)
+            .edit().putFloat("blend_ratio", value).apply()
     }
 
     // --- Voice input --------------------------------------------------------
@@ -738,6 +800,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         voiceLang: String, 
         speed: Float, 
         pitch: Float,
+        formant: Float,
         useBlend: Boolean = false,
         vA: Int = 0,
         vB: Int = 0,
@@ -749,6 +812,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _customVoiceLang.value = voiceLang
         _ttsSpeed.value = speed
         _ttsPitch.value = pitch
+        _ttsFormant.value = formant
         
         _useBlending.value = useBlend
         _voiceA.value = vA
@@ -765,6 +829,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .putString("char_voice_lang", voiceLang)
             .putFloat("char_tts_speed", speed)
             .putFloat("char_tts_pitch", pitch)
+            .putFloat("char_tts_formant", formant)
             .putBoolean("use_blending", useBlend)
             .putInt("blend_voice_a", vA)
             .putInt("blend_voice_b", vB)
@@ -778,7 +843,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val defaultChar = defaultCharacter(getApplication<Application>().filesDir)
         val defaultBody = getPromptBody(defaultChar.systemPrompt)
         
-        saveCharacterSettings(defaultChar.name, defaultBody, defaultChar.ttsVoiceId, defaultChar.ttsLang, 1.1f, 1.0f)
+        saveCharacterSettings(defaultChar.name, defaultBody, defaultChar.ttsVoiceId, defaultChar.ttsLang, 1.1f, 1.0f, 1.0f)
     }
 
     // --- Service Management -------------------------------------------------
@@ -801,9 +866,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun restartVrmEngine() {
         Log.i(TAG, "Restarting 3D engine...")
         _vrmUrl.value = null
+        _idleAnimUrl.value = null
         _vrmLoading.value = true
+        _vrmLoadingStatus.value = "Unloading previous avatar..."
         vrmLoadedOnce = false
-        startVrm()
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(200)
+            startVrm()
+        }
+    }
+
+    fun importCustomVrm(uriString: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val uri = android.net.Uri.parse(uriString)
+                val context = getApplication<Application>()
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {}
+
+                val targetFile = File(context.filesDir, "characters/aria/model.vrm")
+                targetFile.parentFile?.mkdirs()
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    targetFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                Log.i(TAG, "Custom VRM imported successfully to ${targetFile.absolutePath}")
+                withContext(Dispatchers.Main) {
+                    restartVrmEngine()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to import custom VRM", e)
+            }
+        }
     }
 
     fun saveLlmSettings(contextSize: Int) {
