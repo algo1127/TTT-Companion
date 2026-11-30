@@ -8,7 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.fragment.app.FragmentActivity
-import androidx.fragment.app.FragmentContainerView
+import com.ttt.companion.model.ExpressionEvent
 import org.godotengine.godot.GodotFragment
 
 @Composable
@@ -21,6 +21,7 @@ fun GodotVrmView(
     environmentBrightness: Float = 0.7f,
     isGenerating: Boolean = false,
     initialCameraData: FloatArray?,
+    currentExpression: ExpressionEvent? = null,
     modifier: Modifier = Modifier,
     onLoaded: () -> Unit = {},
     onCameraMoved: (Float, Float, Float) -> Unit = { _, _, _ -> },
@@ -53,15 +54,7 @@ fun GodotVrmView(
                 })
             }
         },
-        modifier = modifier.fillMaxSize(),
-        update = { _ -> 
-            val fragment = fragmentManager.findFragmentByTag("godot_fragment") as? GodotFragment
-            if (isGenerating) {
-                fragment?.onPause()
-            } else {
-                fragment?.onResume()
-            }
-        }
+        modifier = modifier.fillMaxSize()
     )
 
     // Keep godotFragment synced with the fragment manager
@@ -93,6 +86,26 @@ fun GodotVrmView(
                 if (it.size >= 3) {
                     plugin.setInitialCamera(it[0], it[1], it[2])
                 }
+            }
+        }
+    }
+
+    LaunchedEffect(isGenerating) {
+        val activity = fragmentActivity as? com.ttt.companion.MainActivity ?: return@LaunchedEffect
+        if (activity.isGodotReady) {
+            activity.getGodot()?.runOnRenderThread {
+                activity.vrmPlugin?.setFpsLimit(if (isGenerating) 15 else 60)
+                activity.vrmPlugin?.setGenerating(isGenerating)
+            }
+        }
+    }
+
+    LaunchedEffect(currentExpression) {
+        val expr = currentExpression ?: return@LaunchedEffect
+        val activity = fragmentActivity as? com.ttt.companion.MainActivity ?: return@LaunchedEffect
+        if (activity.isGodotReady) {
+            activity.getGodot()?.runOnRenderThread {
+                activity.vrmPlugin?.setExpression(expr.name, expr.intensity, expr.duration)
             }
         }
     }

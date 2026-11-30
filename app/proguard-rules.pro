@@ -1,21 +1,37 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Keep Godot plugin methods annotated with @UsedByGodot
+-keep class * extends org.godotengine.godot.plugin.GodotPlugin {
+    @org.godotengine.godot.plugin.UsedByGodot <methods>;
+}
+-keep class org.godotengine.godot.** { *; }
+-dontwarn org.godotengine.godot.**
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep JNI native method names & vault bridge entrypoints
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
+-keep class com.ttt.companion.vrm.AnimVaultNative { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep third-party native / reflection SDKs
+-keep class com.geniex.sdk.** { *; }
+-dontwarn com.geniex.sdk.**
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**
+-keep class io.github.ljcamargo.** { *; }
+-dontwarn io.github.ljcamargo.**
+-keep class de.kherud.** { *; }
+-dontwarn de.kherud.**
+
+# Room persistence
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class *
+-dontwarn androidx.room.**
+
+# Strip verbose/debug/info logs from release builds
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

@@ -872,6 +872,9 @@ func _import_preflight(gstate: GLTFState, extensions: PackedStringArray = Packed
 	if extensions.has("VRMC_vrm"):
 		# VRM 1.0 file. Do not parse as a VRM 0.0.
 		return ERR_INVALID_DATA
+	# Plain glTF (e.g. an animation-only GLB) is not a VRM 0.x file — skip silently
+	if not gstate.json.get("extensions", {}).has("VRM"):
+		return ERR_SKIP
 	if typeof(gstate.get_additional_data(&"vrm/already_processed")) != TYPE_NIL:
 		return ERR_SKIP
 	gstate.set_additional_data(&"vrm/already_processed", true)

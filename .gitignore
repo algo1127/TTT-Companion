@@ -1,6 +1,7 @@
 *.iml
 .gradle
 /local.properties
+/.idea
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -13,3 +14,12 @@
 .externalNativeBuild
 .cxx
 local.properties
+.kotlin/
+.artifacts/
+proprietary_assets/
+app/src/main/assets/anim/*.glb
+app/src/main/assets/anim/*.vrma
+app/src/main/assets/.godot/
+app/src/main/cpp/generated/
+vault.properties
+

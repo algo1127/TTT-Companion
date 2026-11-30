@@ -60,6 +60,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _audioAmplitude = MutableStateFlow(0.0f)
     val audioAmplitude = _audioAmplitude.asStateFlow()
 
+    private val _currentExpression = MutableStateFlow<com.ttt.companion.model.ExpressionEvent?>(null)
+    val currentExpression = _currentExpression.asStateFlow()
+
+    fun triggerExpression(name: String, intensity: Float = 1.0f, duration: Float = 2.0f) {
+        _currentExpression.value = com.ttt.companion.model.ExpressionEvent(
+            name = name,
+            intensity = intensity,
+            duration = duration,
+            id = System.currentTimeMillis()
+        )
+    }
+
     enum class AppMode { UNSET, MODE_2D, MODE_3D }
     private val _appMode = MutableStateFlow(AppMode.UNSET)
     val appMode = _appMode.asStateFlow()
@@ -345,8 +357,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _vrmLoadingStatus.value = "Connecting GLTF extensions..."
             kotlinx.coroutines.delay(300)
             
-            val animUrl = VrmAssetHelper.ensureAnim(getApplication<Application>(), "idle")
             _vrmLoadingStatus.value = "Initializing spring-bone physics..."
+            val animUrl = VrmAssetHelper.ensureAnim(getApplication(), "idle_1")
+                ?: VrmAssetHelper.ensureAnim(getApplication(), "Idle_1")
+                ?: VrmAssetHelper.ensureAnim(getApplication(), "idle")
+                ?: VrmAssetHelper.ensureAnim(getApplication(), "pose1")
             _idleAnimUrl.value = animUrl
 
             // Fallback timeout: clear loading overlay after 3.5s if signal was missed
@@ -533,7 +548,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     useOfficialNudge = _useOfficialNudge.value,
                     onSentenceComplete = if (_parallelTtsEnabled.value && _ttsReady.value) {
                         { sentence ->
-                            val clean = sentence.replace(Regex("[\\\"']"), "")
+                            // Detect microexpression tag in the sentence (e.g. [expr:smug])
+                            val exprMatch = Regex("\\[expr:([a-zA-Z_]+)]").find(sentence)
+                            exprMatch?.let {
+                                val exprName = it.groupValues[1]
+                                triggerExpression(exprName)
+                            }
+                            val clean = sentence
+                                .replace(Regex("\\[expr:[a-zA-Z_]+]"), "")
+                                .replace(Regex("[\"']"), "")
+                                .trim()
                             if (clean.length > 2) {
                                 ttsService.enqueue(
                                     text = clean,
@@ -552,7 +576,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val parseResult = com.ttt.companion.tools.ToolCallParser.parse(rawResponse)
                 parseResult.toolCall?.let { toolRouter.execute(it) }
 
+                // If sequential TTS or TTS disabled, extract expression from the full response:
+                val allExpressions = Regex("\\[expr:([a-zA-Z_]+)]")
+                    .findAll(parseResult.cleanedResponse)
+                    .map { it.groupValues[1] }
+                    .toList()
+                if (!_parallelTtsEnabled.value && allExpressions.isNotEmpty()) {
+                    triggerExpression(allExpressions.first())
+                }
+
                 val response = parseResult.cleanedResponse
+                    .replace(Regex("\\[expr:[a-zA-Z_]+]"), "")
+                    .trim()
                 val assistantMsg = ChatMessage(
                     role = "assistant", 
                     content = response,
@@ -564,7 +599,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (_ttsReady.value) {
                     _audioState.value = AudioState.Speaking
                     _isSpeaking.value = true
-                    startLipSync()
                     try {
                         if (_parallelTtsEnabled.value) {
                             ttsService.playQueue(
@@ -700,7 +734,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         llm.stop()
         ttsService.stop()
         stopRecording()
-        stopLipSync()
         
         _isLoading.value = false
         _isSpeaking.value = false
@@ -1127,11 +1160,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    // --- Lip sync -----------------------------------------------------------
 
-    fun startLipSync() {}
-
-    fun stopLipSync() { _isSpeaking.value = false }
 
     fun endSession() {
         viewModelScope.launch {

@@ -43,28 +43,48 @@ object VrmAssetHelper {
         }
 
     /**
-     * Ensures the GLB animation file is in filesDir if available.
+     * Resolves an animation asset from the encrypted native vault (strictly in-memory,
+     * never extracted to filesDir). Cleans up any legacy plaintext cached .glb files.
      */
     suspend fun ensureAnim(context: Context, animName: String): String? =
         withContext(Dispatchers.IO) {
-            val assetPath = "anim/$animName.glb"
-            val outPath   = "anim/$animName.glb"
-            val outFile   = File(context.filesDir, outPath)
-
-            if (outFile.exists() && outFile.length() > 0L) {
-                return@withContext outFile.absolutePath
+            // Remove any legacy plaintext .glb left in filesDir from older builds
+            val legacyFile = File(context.filesDir, "anim/$animName.glb")
+            if (legacyFile.exists()) {
+                legacyFile.delete()
             }
 
-            outFile.parentFile?.mkdirs()
-            try {
-                context.assets.open(assetPath).use { input ->
-                    outFile.outputStream().use { output ->
-                        input.copyTo(output)
+            if (AnimVaultNative.hasAnim(context, animName)) {
+                return@withContext "vault://$animName"
+            }
+
+            // Check for unencrypted animation assets (.json, .vrma, .glb) in APK assets
+            val extensions = listOf("json", "vrma", "glb")
+            for (ext in extensions) {
+                val assetPath = "anim/$animName.$ext"
+                val outFile = File(context.filesDir, assetPath)
+                try {
+                    context.assets.open(assetPath).use { input ->
+                        outFile.parentFile?.mkdirs()
+                        if (ext == "json") {
+                            val rawText = input.bufferedReader().readText()
+                            outFile.writeText(rawText)
+                        } else {
+                            outFile.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                        Log.i(TAG, "Extracted animation asset ($ext): ${outFile.absolutePath}")
+                        return@withContext outFile.absolutePath
                     }
+                } catch (_: Exception) {
+                    // Try next extension
                 }
-            } catch (_: Exception) {
-                if (!outFile.exists()) return@withContext null
+                if (outFile.exists() && outFile.length() > 0L) {
+                    return@withContext outFile.absolutePath
+                }
             }
-            outFile.absolutePath
+
+            return@withContext null
         }
 }

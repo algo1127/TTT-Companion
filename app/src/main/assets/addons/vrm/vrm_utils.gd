@@ -76,8 +76,9 @@ static func rotate_scene_180_inner(p_node: Node3D, mesh_set: Dictionary, skin_se
 			p_node.set_bone_pose_scale(bone_idx, Vector3.ONE)
 			p_node.set_bone_pose_position(bone_idx, rest.origin)
 	p_node.transform = ROTATE_180_TRANSFORM * p_node.transform * ROTATE_180_TRANSFORM
-	if p_node is ImporterMeshInstance3D:
-		mesh_set[p_node.mesh] = true
+	if p_node is ImporterMeshInstance3D or p_node is MeshInstance3D:
+		if p_node.mesh != null:
+			mesh_set[p_node.mesh] = true
 		if p_node.skin != null:
 			skin_set[p_node.skin] = true
 	for child in p_node.get_children():
@@ -187,8 +188,9 @@ static func skeleton_rename(gstate: GLTFState, p_base_scene: Node, p_skeleton: S
 			gnode.resource_name = bn
 
 	var nodes: Array[Node] = p_base_scene.find_children("*", "ImporterMeshInstance3D")
+	nodes.append_array(p_base_scene.find_children("*", "MeshInstance3D"))
 	while not nodes.is_empty():
-		var mi: ImporterMeshInstance3D = nodes.pop_back() as ImporterMeshInstance3D
+		var mi = nodes.pop_back()
 		var skin: Skin = mi.skin
 		if skin:
 			var node = mi.get_node(mi.skeleton_path)
@@ -286,10 +288,11 @@ static func apply_mesh_rotation(p_base_scene: Node, src_skeleton: Skeleton3D, ol
 	# Fix skin.
 	var scale_xform: Transform3D = Transform3D(Basis.from_scale(global_transform_scale_local), Vector3.ZERO)
 	var nodes: Array[Node] = p_base_scene.find_children("*", "ImporterMeshInstance3D")
+	nodes.append_array(p_base_scene.find_children("*", "MeshInstance3D"))
 	var mutated_skins: Dictionary
 	while not nodes.is_empty():
 		var this_node = nodes.pop_back()
-		if this_node is ImporterMeshInstance3D:
+		if this_node is ImporterMeshInstance3D or this_node is MeshInstance3D:
 			var mi = this_node
 			var skin: Skin = mi.skin
 			var node = mi.get_node_or_null(mi.skeleton_path)
@@ -472,8 +475,8 @@ static func perform_head_hiding(gstate: GLTFState, mesh_annotations_by_node: Dic
 	for node_idx in range(len(nodes)):
 		var gltf_node: GLTFNode = nodes[node_idx]
 		var node_node: Node = gstate.get_scene_node(node_idx)
-		if node_node is ImporterMeshInstance3D:
-			var node := node_node as ImporterMeshInstance3D
+		if node_node is ImporterMeshInstance3D or node_node is MeshInstance3D:
+			var node = node_node
 			var flag: String = mesh_annotations_by_node.get(node_idx, "auto")
 
 			# Non-skinned meshes: use flag.

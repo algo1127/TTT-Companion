@@ -54,6 +54,7 @@ fun VrmScreen(viewModel: MainViewModel) {
     val selectedImage by viewModel.selectedImagePath.collectAsStateWithLifecycle()
     val isMultimodal by viewModel.isMultimodal.collectAsStateWithLifecycle()
     val environmentBrightness by viewModel.environmentBrightness.collectAsStateWithLifecycle()
+    val currentExpression by viewModel.currentExpression.collectAsStateWithLifecycle()
 
     val cameraData   = remember { viewModel.loadCameraPosition() }
 
@@ -67,6 +68,7 @@ fun VrmScreen(viewModel: MainViewModel) {
         vrmActive = vrmActive,
         vrmLoading = vrmLoading,
         isCameraLocked = isCameraLocked,
+        currentExpression = currentExpression,
         characterName = characterName,
         userName = userName,
         isSpeaking = isSpeaking,
@@ -106,6 +108,7 @@ fun VrmScreenContent(
     vrmActive: Boolean,
     vrmLoading: Boolean,
     isCameraLocked: Boolean,
+    currentExpression: com.ttt.companion.model.ExpressionEvent? = null,
     characterName: String,
     userName: String,
     isSpeaking: Boolean,
@@ -241,6 +244,7 @@ fun VrmScreenContent(
                     environmentBrightness = environmentBrightness,
                     isGenerating = isGenerating,
                     initialCameraData = cameraData,
+                    currentExpression = currentExpression,
                     modifier = Modifier.fillMaxSize(),
                     onLoaded = onVrmLoaded,
                     onError = onVrmError,
