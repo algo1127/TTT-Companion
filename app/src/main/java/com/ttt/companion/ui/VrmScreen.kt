@@ -19,6 +19,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -145,6 +146,8 @@ internal fun VoiceState.glowColors(): List<Color> = when (this) {
     VoiceState.Speaking -> CompanionEnergy.Speaking
 }
 
+private fun lerp(start: Float, stop: Float, fraction: Float): Float = start + (stop - start) * fraction
+
 
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -225,7 +228,7 @@ fun VrmScreenContent(
     }
 
     LaunchedEffect(messages.size, messages.lastOrNull()?.content?.length, expanded) {
-        if (expanded && messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+        if (expanded && messages.isNotEmpty()) listState.animateScrollToItem(0)
     }
     BackHandler(enabled = expanded) { expanded = false }
 
@@ -429,69 +432,110 @@ fun VrmScreenContent(
                     }
                 }
 
-                // History sheet
-                if (sheetProgress.value > 0.01f) {
-                    HistorySheet(
-                        messages = messages,
-                        listState = listState,
-                        showStats = showStats,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(sheetMax * sheetProgress.value)
-                            .graphicsLayer { alpha = sheetProgress.value.coerceIn(0f, 1f) }
-                    )
+                // One list, two presentations. Collapsed: the newest reply, preview-sized, floating
+                // on the field. Expanded: full history, same element now row-sized at the bottom.
+                // Nothing is ever rendered twice, so nothing can ever duplicate.
+                val p = sheetProgress.value.coerceIn(0f, 1f)
+                var previewHeightPx by remember { mutableFloatStateOf(56.dp.value * 3f) }
+                LaunchedEffect(listState) {
+                    snapshotFlow { listState.layoutInfo.visibleItemsInfo }.collect { visible ->
+                        if (sheetProgress.value < 0.02f) {
+                            visible.firstOrNull()?.let { previewHeightPx = it.size.toFloat() }
+                        }
+                    }
                 }
+                val listHeight = with(LocalDensity.current) {
+                    val sheetMaxPx = sheetMax.toPx()
+                    (previewHeightPx + (sheetMaxPx - previewHeightPx) * p).toDp()
+                }
+                val shadowBlur = with(LocalDensity.current) { 12.dp.toPx() }
 
-                // At-a-glance response.
-                //  - Visibility is driven by sheetProgress (the finger) and IME state (fades out when typing).
-                //  - Own gradient band + soft glyph shadow: legible over any frame of the 3D view.
-                //  - New messages slide+fade in; streamed tokens just update in place.
-                val targetCaptionAlpha = if (isImeVisible) 0f else (1f - sheetProgress.value * 2.5f).coerceIn(0f, 1f)
-                val captionAlpha by animateFloatAsState(
-                    targetValue = targetCaptionAlpha,
-                    animationSpec = tween(200),
-                    label = "caption-ime-alpha"
-                )
-                if (captionAlpha > 0.01f) {
-                    val captionIndex = messages.indexOfLast { it.role != "user" }
-                    val shadowBlur = with(LocalDensity.current) { 12.dp.toPx() }
-                    AnimatedContent(
-                        targetState = captionIndex,
-                        transitionSpec = {
-                            (fadeIn(tween(260)) + slideInVertically(tween(260)) { it / 6 }) togetherWith
-                                fadeOut(tween(120))
-                        },
-                        label = "caption"
-                    ) { idx ->
-                        val text = messages.getOrNull(idx)?.takeIf { it.role != "user" }?.content
-                        if (text != null || messages.isEmpty()) {
+                LazyColumn(
+                    state = listState,
+                    reverseLayout = true,                 // newest at the bottom; height alone does the reveal
+                    userScrollEnabled = expanded,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(listHeight)
+                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                        .background(T.Surface.copy(alpha = 0.97f * p)),   // surface darkens in as you go
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp * p)
+                ) {
+                    if (messages.isEmpty()) {
+                        item {
                             Text(
-                                text ?: "Say hello to $characterName",
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer { alpha = captionAlpha }
-                                    .background(
-                                        Brush.verticalGradient(
-                                            0.0f to Color.Transparent,
-                                            0.45f to T.Ink.copy(alpha = 0.55f),
-                                            1.0f to T.Ink.copy(alpha = 0.72f)
-                                        )
-                                    )
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) { expanded = true }
-                                    .padding(horizontal = 28.dp, vertical = 10.dp),
-                                color = T.TextPrimary,
+                                "Say hello to $characterName",
+                                color = T.TextSecondary,
                                 fontFamily = T.DisplayFont,
                                 fontSize = 20.sp,
                                 lineHeight = 28.sp,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(
-                                    shadow = Shadow(color = T.Ink.copy(alpha = 0.9f), blurRadius = shadowBlur)
-                                )
+                                modifier = Modifier.padding(horizontal = 8.dp)
                             )
+                        }
+                    }
+                    itemsIndexed(messages.asReversed()) { idx, msg ->
+                        val isUser = msg.role == "user"
+                        when {
+                            isUser -> Column(
+                                Modifier.fillMaxWidth().graphicsLayer { alpha = if (idx == 0) 1f else p },
+                                horizontalAlignment = Alignment.End
+                            ) {
+                                Text(
+                                    msg.content,
+                                    modifier = Modifier
+                                        .widthIn(max = 280.dp)
+                                        .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp))
+                                        .background(T.Navy)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    color = T.TextPrimary, fontSize = 15.sp, lineHeight = 21.sp
+                                )
+                                if (msg.hasImage) {
+                                    Icon(Icons.Default.Image, null, tint = T.Blue, modifier = Modifier.padding(top = 4.dp).size(16.dp))
+                                }
+                            }
+
+                            idx == 0 -> Column(Modifier.fillMaxWidth(lerp(1f, 0.92f, p))) {
+                                // The morphing element: preview typography at p=0, history row at p=1.
+                                Text(
+                                    msg.content,
+                                    modifier = Modifier.padding(horizontal = lerp(8f, 0f, p).dp),
+                                    color = T.TextPrimary,
+                                    fontFamily = T.DisplayFont,
+                                    fontSize = lerp(20f, 15f, p).sp,
+                                    lineHeight = lerp(28f, 22f, p).sp,
+                                    maxLines = if (p < 0.35f) 4 else Int.MAX_VALUE,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(shadow = Shadow(color = T.Ink.copy(alpha = 0.9f), blurRadius = shadowBlur))
+                                )
+                                if (showStats && msg.performanceStats != null) {
+                                    var showDetail by remember { mutableStateOf(false) }
+                                    if (showDetail) PerformanceStatsDialog(msg.performanceStats) { showDetail = false }
+                                    Text(
+                                        "${msg.performanceStats.totalTime} ms, ${"%.1f".format(msg.performanceStats.tokensPerSec)} t/s",
+                                        color = T.Blue.copy(alpha = 0.8f * p),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 4.dp).clickable { showDetail = true }
+                                    )
+                                }
+                            }
+
+                            else -> Column(
+                                Modifier.fillMaxWidth().graphicsLayer { alpha = p },   // the rest just appears
+                                horizontalAlignment = Alignment.Start
+                            ) {
+                                Text(msg.content, modifier = Modifier.fillMaxWidth(0.92f), color = T.TextPrimary, fontSize = 15.sp, lineHeight = 22.sp)
+                                if (showStats && msg.performanceStats != null) {
+                                    var showDetail by remember { mutableStateOf(false) }
+                                    if (showDetail) PerformanceStatsDialog(msg.performanceStats) { showDetail = false }
+                                    Text(
+                                        "${msg.performanceStats.totalTime} ms, ${"%.1f".format(msg.performanceStats.tokensPerSec)} t/s",
+                                        color = T.Blue.copy(alpha = 0.8f),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 4.dp).clickable { showDetail = true }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -810,69 +854,7 @@ internal fun VoiceWaveform(level: Float, color: Color, modifier: Modifier = Modi
     }
 }
 
-@Composable
-private fun HistorySheet(
-    messages: List<com.ttt.companion.model.ChatMessage>,
-    listState: androidx.compose.foundation.lazy.LazyListState,
-    showStats: Boolean,
-    modifier: Modifier = Modifier
-) {
-    LazyColumn(
-        state = listState,
-        modifier = modifier
-            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .background(T.Surface.copy(alpha = 0.97f)),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)
-    ) {
-        items(messages) { msg ->
-            val isUser = msg.role == "user"
-            if (isUser) {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                    Text(
-                        msg.content,
-                        modifier = Modifier
-                            .widthIn(max = 280.dp)
-                            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp))
-                            .background(T.Navy)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        color = T.TextPrimary,
-                        fontSize = 15.sp,
-                        lineHeight = 21.sp
-                    )
-                    if (msg.hasImage) {
-                        Icon(
-                            Icons.Default.Image, null, tint = T.Blue,
-                            modifier = Modifier.padding(top = 4.dp).size(16.dp)
-                        )
-                    }
-                }
-            } else {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
-                    Text(
-                        msg.content,
-                        modifier = Modifier.fillMaxWidth(0.92f),
-                        color = T.TextPrimary,
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp
-                    )
-                    if (showStats && msg.performanceStats != null) {
-                        var showDetail by remember { mutableStateOf(false) }
-                        if (showDetail) {
-                            PerformanceStatsDialog(msg.performanceStats) { showDetail = false }
-                        }
-                        Text(
-                            text = "${msg.performanceStats.totalTime} ms, ${"%.1f".format(msg.performanceStats.tokensPerSec)} t/s",
-                            color = T.Blue.copy(alpha = 0.8f),
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 4.dp).clickable { showDetail = true }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
+
 
 // ───────────────────────────── Loading, integrated ─────────────────────────────
 

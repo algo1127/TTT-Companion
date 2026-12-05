@@ -15,7 +15,9 @@ import com.ttt.companion.llm.ModelDownloader
 import com.ttt.companion.llm.SetupPhase
 import com.ttt.companion.model.ChatMessage
 import com.ttt.companion.model.defaultCharacter
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -392,10 +394,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return mainModelsReady && architectReady
     }
 
+    // Application-scoped supervisor scope for background downloads that survive UI navigation
+    private val backgroundDownloadScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
     // --- Download sequence --------------------------------------------------
 
     fun startDownload() {
-        viewModelScope.launch {
+        backgroundDownloadScope.launch {
             val llmVariant = com.ttt.companion.llm.ModelConfig.getLlmVariant(_selectedLlmId.value)
             if (!downloader.isModelReady(llmVariant)) {
                 downloader.download(llmVariant) { state -> _downloadState.value = state }
@@ -417,7 +422,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         _downloadState.value = DownloadState.Downloading(SetupPhase.STT, l, p, r, t)
                     }
                 } catch (e: Exception) {
-                    _downloadState.value = DownloadState.Failed("STT: ${e.message}"); return@launch
+                    _downloadState.value = DownloadState.Failed("STT: ${e.message}")
+                    return@launch
                 }
             }
             if (!audioDl.areFilesReady(AudioConfig.TTS_DIR, AudioConfig.TTS_FILES)) {
@@ -426,7 +432,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         _downloadState.value = DownloadState.Downloading(SetupPhase.TTS, l, p, r, t)
                     }
                 } catch (e: Exception) {
-                    _downloadState.value = DownloadState.Failed("TTS: ${e.message}"); return@launch
+                    _downloadState.value = DownloadState.Failed("TTS: ${e.message}")
+                    return@launch
                 }
             }
             copyVoiceSampleIfNeeded()

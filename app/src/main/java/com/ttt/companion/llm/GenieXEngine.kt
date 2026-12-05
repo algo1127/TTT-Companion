@@ -56,13 +56,14 @@ class GenieXEngine(private val context: Context) : LlmEngine {
 
             currentComputeUnit = "GPU"
 
+            // Force 100% layer + KV cache offload (nGpuLayers = 99)
             val modelConfig = GenieModelConfig(
                 nCtx = contextSize,
-                nGpuLayers = -1,
+                nGpuLayers = 99,
                 nBatch = 512,
                 nUBatch = 128
             )
-            Log.d("GenieXEngine", "Initializing on GPU with nCtx=$contextSize")
+            Log.d("GenieXEngine", "Initializing on GPU with nCtx=$contextSize, nGpuLayers=99")
             
             val createInput = LlmCreateInput(
                 model_path = modelFile.absolutePath,
@@ -80,7 +81,7 @@ class GenieXEngine(private val context: Context) : LlmEngine {
             llmWrapper = wrapper
             loadedModelPath = profile.modelPath
             currentProfile = profile
-            
+
             _events.emit(LlmEngine.Event.Loaded)
             LlmService.LoadState.Ready
         } catch (e: Exception) {

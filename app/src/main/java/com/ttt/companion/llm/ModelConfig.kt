@@ -6,6 +6,12 @@ package com.ttt.companion.llm
  */
 object ModelConfig {
 
+    enum class ChatTemplate {
+        CHAT_ML,
+        LLAMA_3,
+        MINISTRAL
+    }
+
     data class ModelVariant(
         val id: String,
         val displayName: String,
@@ -21,7 +27,8 @@ object ModelConfig {
         val isSpecialist: Boolean = false,
         val isMultimodal: Boolean = false,
         val mmprojUrl: String? = null,
-        val mmprojFilename: String? = null
+        val mmprojFilename: String? = null,
+        val chatTemplate: ChatTemplate = ChatTemplate.CHAT_ML
     )
 
     val LLM_VARIANTS = listOf(
@@ -45,7 +52,7 @@ object ModelConfig {
             sizeLabel = "~4.8 GB",
             downloadSizeGb = 4.8f,
             recommendedRamGb = 5.5f,
-            url = "https://huggingface.co/unsloth/Qwen2.5-Omni-3B-GGUF/resolve/main/Q4_K_M.gguf",
+            url = "https://huggingface.co/unsloth/Qwen2.5-Omni-3B-GGUF/resolve/main/Qwen2.5-Omni-3B-Q4_K_M.gguf",
             filename = "qwen2.5-omni-3b-q4_k_m.gguf",
             subDir = "models/qwen2.5-omni-3b",
             isReasoning = false,
@@ -61,7 +68,7 @@ object ModelConfig {
             sizeLabel = "~3.2 GB",
             downloadSizeGb = 3.2f,
             recommendedRamGb = 3.8f,
-            url = "https://huggingface.co/unsloth/Qwen3-VL-4B-Instruct-GGUF/resolve/main/Q4_0.gguf",
+            url = "https://huggingface.co/unsloth/Qwen3-VL-4B-Instruct-GGUF/resolve/main/Qwen3-VL-4B-Instruct-Q4_0.gguf",
             filename = "qwen3-vl-4b-instruct-q4_0.gguf",
             subDir = "models/qwen3-vl-4b-instruct",
             isReasoning = false,
@@ -75,7 +82,7 @@ object ModelConfig {
             sizeLabel = "~2.7 GB",
             downloadSizeGb = 2.7f,
             recommendedRamGb = 3.2f,
-            url = "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Q4_K_M.gguf",
+            url = "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
             filename = "qwen3-4b-instruct-q4_k_m.gguf",
             subDir = "models/qwen3-4b-instruct",
             isReasoning = false,
@@ -108,6 +115,34 @@ object ModelConfig {
             isRecommended = false
         ),
         ModelVariant(
+            id = "impish-llama-3b",
+            displayName = "Impish LLAMA 3B",
+            description = "High quality Q6_K quantized Llama-3B model. Expressive and conversational.",
+            sizeLabel = "~2.6 GB",
+            downloadSizeGb = 2.6f,
+            recommendedRamGb = 2.8f,
+            url = "https://huggingface.co/mradermacher/Impish_LLAMA_3B-GGUF/resolve/main/Impish_LLAMA_3B.Q6_K.gguf",
+            filename = "Impish_LLAMA_3B.Q6_K.gguf",
+            subDir = "models/impish-llama-3b",
+            isReasoning = false,
+            isRecommended = false,
+            chatTemplate = ChatTemplate.LLAMA_3
+        ),
+        ModelVariant(
+            id = "ministral-3-3b-instruct",
+            displayName = "Ministral 3 3B Instruct",
+            description = "Ministral 3 3B Instruct model. Fast, efficient, and highly capable.",
+            sizeLabel = "~2.6 GB",
+            downloadSizeGb = 2.6f,
+            recommendedRamGb = 3.2f,
+            url = "https://huggingface.co/unsloth/Ministral-3-3B-Instruct-2512-GGUF/resolve/main/Ministral-3-3B-Instruct-2512-Q6_K.gguf",
+            filename = "Ministral-3-3B-Instruct-2512-Q6_K.gguf",
+            subDir = "models/ministral-3-3b-instruct",
+            isReasoning = false,
+            isRecommended = false,
+            chatTemplate = ChatTemplate.MINISTRAL
+        ),
+        ModelVariant(
             id = "qwen2.5-0.5b-architect",
             displayName = "Qwen 2.5 0.5B (Architect)",
             description = "Tiny model used for organizing and cleaning memory. Runs in background.",
@@ -124,6 +159,12 @@ object ModelConfig {
 
     fun getLlmVariant(id: String): ModelVariant =
         LLM_VARIANTS.find { it.id == id } ?: LLM_VARIANTS.first()
+
+    fun getVariantForPath(path: String): ModelVariant? =
+        LLM_VARIANTS.find { variant ->
+            path.contains(variant.subDir, ignoreCase = true) ||
+            path.contains(variant.filename, ignoreCase = true)
+        }
 
     val DEFAULT_LLM = LLM_VARIANTS.first()
 

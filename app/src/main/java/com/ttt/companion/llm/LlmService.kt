@@ -127,77 +127,180 @@ class LlmService(private val context: Context) {
         // Vector Memory Retrieval
         // Note: Already retrieved at the start of chat() and stored in relevantMemory
         
+        val template = lastProfile?.let { ModelConfig.getVariantForPath(it.modelPath) }?.chatTemplate ?: ModelConfig.ChatTemplate.CHAT_ML
+
         val prompt = buildString {
-            // 1. SYSTEM CORE
-            append("<|im_start|>system\n")
-            
-            // Strictly defined roles to prevent identity confusion
-            append("CORE IDENTITY:\n")
-            append("- Your name is Aria.\n")
-            append("- You are a local AI running on the user's mobile phone.\n")
-            append("- The person you are talking to is named $userName.\n\n")
+            if (template == ModelConfig.ChatTemplate.MINISTRAL) {
+                // Ministral / Mistral [INST] format
+                append("<s>[INST] ")
 
-            // User-defined personality
-            append("PERSONALITY INSTRUCTIONS:\n")
-            append(systemPrompt.trim())
-            append("\n\n")
+                append("CORE IDENTITY:\n")
+                append("- Your name is Aria.\n")
+                append("- You are a local AI running on the user's mobile phone.\n")
+                append("- The person you are talking to is named $userName.\n\n")
 
-            // Context Isolation (Memory/Tools) - Kept separate from rules
-            if (relevantMemory.isNotEmpty()) {
-                append("### PERSISTENT MEMORY (Facts about $userName):\n")
-                append(relevantMemory.trim())
+                append("PERSONALITY INSTRUCTIONS:\n")
+                append(systemPrompt.trim())
                 append("\n\n")
-            }
-            
-            if (dynamicTools.isNotEmpty()) {
-                append("### AVAILABLE TOOLS:\n")
-                append(dynamicTools.trim())
-                append("\n\n")
-            }
 
-            // FINAL ENFORCEMENT
-            append("STRICT BEHAVIOR RULES:\n")
-            append("- Stay in character as Aria: cynical, easily annoyed, and brief.\n")
-            append("- Analyze everything (including images) through your sarcastic persona.\n")
-            append("- You control your 3D avatar's facial microexpressions using inline tags: [expr:smug], [expr:annoyed], [expr:thinking], [expr:surprised], [expr:happy], [expr:sad], [expr:wink], [expr:blush], [expr:pout], [expr:relaxed]. Use at most 1-2 per response when fitting your tone.\n")
-            
-            append("<|im_end|>\n")
-            
-            // 2. CHAT HISTORY
-            val historySubset = history.takeLast(10)
-            historySubset.forEachIndexed { index, msg ->
-                val role = if (msg.role == "user") "user" else "assistant"
-                var cleanedContent = msg.content
-                    .replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "")
-                    .trim()
-                
-                if (useOfficialNudge && index == historySubset.size - 1 && msg.role == "user") {
-                    cleanedContent += if (forceReasoning) " /think" else " /no_think"
+                if (relevantMemory.isNotEmpty()) {
+                    append("### PERSISTENT MEMORY (Facts about $userName):\n")
+                    append(relevantMemory.trim())
+                    append("\n\n")
                 }
 
-                append("<|im_start|>$role\n")
-                
-                // MULTIMODAL INJECTION:
-                if (index == historySubset.size - 1 && imagePath != null) {
-                    append("<|vision_start|><|image_pad|><|vision_end|>\n")
-                } else if (msg.hasImage) {
-                    append("[User provided an image]\n")
+                if (dynamicTools.isNotEmpty()) {
+                    append("### AVAILABLE TOOLS:\n")
+                    append(dynamicTools.trim())
+                    append("\n\n")
                 }
 
-                append(cleanedContent)
-                append("\n<|im_end|>\n")
-            }
-            
-            // 3. GENERATION START
-            append("<|im_start|>assistant\n")
-            
-            if (forceReasoning) {
-                append("<think>")
-            } else if (lastProfile?.skipThinking != true && !useOfficialNudge) {
-                val isOmni = lastProfile?.id?.contains("omni") == true
-                if (!isOmni) {
-                    val nudge = if (nudgeType == NudgeType.NO_THINK) "/no_think" else "Done."
-                    append("<think>\n$nudge</think>\n")
+                append("STRICT BEHAVIOR RULES:\n")
+                append("- Stay in character as Aria: cynical, easily annoyed, and brief.\n")
+                append("- Analyze everything (including images) through your sarcastic persona.\n")
+                append("- You control your 3D avatar's facial microexpressions using inline tags: [expr:smug], [expr:annoyed], [expr:thinking], [expr:surprised], [expr:happy], [expr:sad], [expr:wink], [expr:blush], [expr:pout], [expr:relaxed]. Use at most 1-2 per response when fitting your tone.\n\n")
+
+                val historySubset = history.takeLast(10)
+                historySubset.forEachIndexed { index, msg ->
+                    val isUser = msg.role == "user"
+                    val cleanedContent = msg.content
+                        .replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "")
+                        .trim()
+
+                    if (isUser) {
+                        if (index > 0) {
+                            append("<s>[INST] ")
+                        }
+                        if (index == historySubset.size - 1 && imagePath != null) {
+                            append("[User provided an image] ")
+                        } else if (msg.hasImage) {
+                            append("[User provided an image] ")
+                        }
+                        append(cleanedContent)
+                        append(" [/INST]")
+                    } else {
+                        append(" ")
+                        append(cleanedContent)
+                        append("</s>")
+                    }
+                }
+            } else if (template == ModelConfig.ChatTemplate.LLAMA_3) {
+                // Llama-3-Instruct Format
+                append("<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\n")
+
+                append("CORE IDENTITY:\n")
+                append("- Your name is Aria.\n")
+                append("- You are a local AI running on the user's mobile phone.\n")
+                append("- The person you are talking to is named $userName.\n\n")
+
+                append("PERSONALITY INSTRUCTIONS:\n")
+                append(systemPrompt.trim())
+                append("\n\n")
+
+                if (relevantMemory.isNotEmpty()) {
+                    append("### PERSISTENT MEMORY (Facts about $userName):\n")
+                    append(relevantMemory.trim())
+                    append("\n\n")
+                }
+
+                if (dynamicTools.isNotEmpty()) {
+                    append("### AVAILABLE TOOLS:\n")
+                    append(dynamicTools.trim())
+                    append("\n\n")
+                }
+
+                append("STRICT BEHAVIOR RULES:\n")
+                append("- Stay in character as Aria: cynical, easily annoyed, and brief.\n")
+                append("- Analyze everything (including images) through your sarcastic persona.\n")
+                append("- You control your 3D avatar's facial microexpressions using inline tags: [expr:smug], [expr:annoyed], [expr:thinking], [expr:surprised], [expr:happy], [expr:sad], [expr:wink], [expr:blush], [expr:pout], [expr:relaxed]. Use at most 1-2 per response when fitting your tone.\n")
+
+                append("<|eot_id|>")
+
+                val historySubset = history.takeLast(10)
+                historySubset.forEachIndexed { index, msg ->
+                    val role = if (msg.role == "user") "user" else "assistant"
+                    var cleanedContent = msg.content
+                        .replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "")
+                        .trim()
+
+                    append("<|start_header_id|>$role<|end_header_id|>\n\n")
+
+                    if (index == historySubset.size - 1 && imagePath != null) {
+                        append("[User provided an image]\n")
+                    } else if (msg.hasImage) {
+                        append("[User provided an image]\n")
+                    }
+
+                    append(cleanedContent)
+                    append("<|eot_id|>")
+                }
+
+                append("<|start_header_id|>assistant<|end_header_id|>\n\n")
+            } else {
+                // ChatML Format (Qwen default)
+                append("<|im_start|>system\n")
+
+                append("CORE IDENTITY:\n")
+                append("- Your name is Aria.\n")
+                append("- You are a local AI running on the user's mobile phone.\n")
+                append("- The person you are talking to is named $userName.\n\n")
+
+                append("PERSONALITY INSTRUCTIONS:\n")
+                append(systemPrompt.trim())
+                append("\n\n")
+
+                if (relevantMemory.isNotEmpty()) {
+                    append("### PERSISTENT MEMORY (Facts about $userName):\n")
+                    append(relevantMemory.trim())
+                    append("\n\n")
+                }
+
+                if (dynamicTools.isNotEmpty()) {
+                    append("### AVAILABLE TOOLS:\n")
+                    append(dynamicTools.trim())
+                    append("\n\n")
+                }
+
+                append("STRICT BEHAVIOR RULES:\n")
+                append("- Stay in character as Aria: cynical, easily annoyed, and brief.\n")
+                append("- Analyze everything (including images) through your sarcastic persona.\n")
+                append("- You control your 3D avatar's facial microexpressions using inline tags: [expr:smug], [expr:annoyed], [expr:thinking], [expr:surprised], [expr:happy], [expr:sad], [expr:wink], [expr:blush], [expr:pout], [expr:relaxed]. Use at most 1-2 per response when fitting your tone.\n")
+
+                append("<|im_end|>\n")
+
+                val historySubset = history.takeLast(10)
+                historySubset.forEachIndexed { index, msg ->
+                    val role = if (msg.role == "user") "user" else "assistant"
+                    var cleanedContent = msg.content
+                        .replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "")
+                        .trim()
+
+                    if (useOfficialNudge && index == historySubset.size - 1 && msg.role == "user") {
+                        cleanedContent += if (forceReasoning) " /think" else " /no_think"
+                    }
+
+                    append("<|im_start|>$role\n")
+
+                    if (index == historySubset.size - 1 && imagePath != null) {
+                        append("<|vision_start|><|image_pad|><|vision_end|>\n")
+                    } else if (msg.hasImage) {
+                        append("[User provided an image]\n")
+                    }
+
+                    append(cleanedContent)
+                    append("\n<|im_end|>\n")
+                }
+
+                append("<|im_start|>assistant\n")
+
+                if (forceReasoning) {
+                    append("<think>")
+                } else if (lastProfile?.skipThinking != true && !useOfficialNudge) {
+                    val isOmni = lastProfile?.id?.contains("omni") == true
+                    if (!isOmni) {
+                        val nudge = if (nudgeType == NudgeType.NO_THINK) "/no_think" else "Done."
+                        append("<think>\n$nudge</think>\n")
+                    }
                 }
             }
         }
@@ -277,9 +380,17 @@ class LlmService(private val context: Context) {
                             )
                         }
 
-                        val cleaned = finalResult
+                        var cleaned = finalResult
                             .replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "")
                             .replace(Regex("\\(\\d+ms\\)$"), "")
+                            .trim()
+                        
+                        cleaned = cleaned
+                            .replace(Regex("^(?:<\\|start_header_id\\|>)?assistant(?:<\\|end_header_id\\|>)?\\s*", RegexOption.IGNORE_CASE), "")
+                            .replace(Regex("^<\\|im_start\\|>assistant\\s*", RegexOption.IGNORE_CASE), "")
+                            .replace(Regex("^\\[/INST]\\s*", RegexOption.IGNORE_CASE), "")
+                            .replace(Regex("^<s>\\[INST]\\s*", RegexOption.IGNORE_CASE), "")
+                            .replace("*", "")
                             .trim()
                         
                         if (cleaned.isEmpty() && finalResult.contains("</think>")) {
@@ -299,13 +410,10 @@ class LlmService(private val context: Context) {
         }
 
         return try {
-            val activity = context as? android.app.Activity
-            activity?.window?.setSustainedPerformanceMode(true)
-            
             val useCache = context.getSharedPreferences("experimental_prefs", Context.MODE_PRIVATE)
                 .getBoolean("use_system_prompt_cache", true)
 
-            val stopWords = mutableListOf("<|im_end|>", "<|endoftext|>", "###")
+            val stopWords = mutableListOf("<|im_end|>", "<|eot_id|>", "<|end_of_text|>", "<|endoftext|>", "</s>", "[INST]", "[/INST]", "###")
             if (!forceReasoning) {
                 stopWords.add("<think>")
             }
@@ -319,7 +427,6 @@ class LlmService(private val context: Context) {
             )
             
             val initialResult = finishedDeferred.await()
-            activity?.window?.setSustainedPerformanceMode(false)
             initialResult
         } catch (e: Exception) {
             Log.e("LlmService", "Prediction error on engine ${engine.engineName}: ${e.message}")
@@ -366,7 +473,12 @@ class LlmService(private val context: Context) {
                 if (event is LlmEngine.Event.Ongoing) result.append(event.word)
                 if (event is LlmEngine.Event.Done) {
                     val final = partialResult.toString() + "\n... wrap up. </think>\n" + result.toString()
-                    val cleaned = final.replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "").trim()
+                    var cleaned = final.replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "").trim()
+                    cleaned = cleaned
+                        .replace(Regex("^(?:<\\|start_header_id\\|>)?assistant(?:<\\|end_header_id\\|>)?\\s*", RegexOption.IGNORE_CASE), "")
+                        .replace(Regex("^<\\|im_start\\|>assistant\\s*", RegexOption.IGNORE_CASE), "")
+                        .replace("*", "")
+                        .trim()
                     finishedDeferred.complete(ChatResult(cleaned))
                 }
             }

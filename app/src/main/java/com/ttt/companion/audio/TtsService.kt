@@ -273,11 +273,20 @@ class TtsService(private val context: Context) {
         isPlayingQueue = true
         stopFlag = false
         
+        // Wait until all expected sentences are synthesized in audioQueue (or synthesis worker finishes)
+        val waitStart = System.currentTimeMillis()
+        while ((expectedSentences > 0 && synchronized(audioQueue) { audioQueue.size < expectedSentences }) && 
+               (isProcessingQueue || synchronized(textQueue) { textQueue.isNotEmpty() })) {
+            if (System.currentTimeMillis() - waitStart > 10000) break
+            if (stopFlag) break
+            Thread.sleep(50)
+        }
+        
         var playedCount = 0
         val startWaitTime = System.currentTimeMillis()
         
         try {
-            while (playedCount < expectedSentences || audioQueue.isNotEmpty()) {
+            while ((expectedSentences > 0 && playedCount < expectedSentences) || audioQueue.isNotEmpty()) {
                 val samples = synchronized(audioQueue) {
                     if (audioQueue.isEmpty()) null else audioQueue.removeAt(0)
                 }
@@ -291,7 +300,7 @@ class TtsService(private val context: Context) {
                         break 
                     }
                     if (stopFlag) break
-                    Thread.sleep(100)
+                    Thread.sleep(50)
                 }
             }
         } finally {
@@ -332,6 +341,11 @@ class TtsService(private val context: Context) {
         currentTrack = track
         track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
         track.play()
+
+        // Align lip sync with speaker hardware audio startup latency (~40ms)
+        try {
+            Thread.sleep(40)
+        } catch (_: Exception) {}
 
         val totalFrames = samples.size
         val windowSize = (sampleRate * 0.045f).toInt()
