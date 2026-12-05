@@ -1,18 +1,17 @@
 package com.ttt.companion.ui
 
-import android.annotation.SuppressLint
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,17 +21,17 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ttt.companion.llm.LlmService
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val PANEL_BG = Color(0xCC000000)
+private val T = CompanionTheme
+private val PANEL_BG = Color(0xCC000000) // drawer keeps its original look, same as VrmScreen
 
 @Composable
 fun Chat2DScreen(viewModel: MainViewModel) {
@@ -43,6 +42,7 @@ fun Chat2DScreen(viewModel: MainViewModel) {
     val userName     by viewModel.userName.collectAsStateWithLifecycle()
     val isSpeaking   by viewModel.isSpeaking.collectAsStateWithLifecycle()
     val audioState   by viewModel.audioState.collectAsStateWithLifecycle()
+    val audioAmplitude by viewModel.audioAmplitude.collectAsStateWithLifecycle()
     val llmStatus    by viewModel.llmLoadingStatus.collectAsStateWithLifecycle()
     val showStats    by viewModel.showPerformanceStats.collectAsStateWithLifecycle()
     val selectedImage by viewModel.selectedImagePath.collectAsStateWithLifecycle()
@@ -56,6 +56,7 @@ fun Chat2DScreen(viewModel: MainViewModel) {
         userName = userName,
         isSpeaking = isSpeaking,
         audioState = audioState,
+        audioAmplitude = audioAmplitude,
         llmStatus = llmStatus,
         engineName = viewModel.engineName,
         computeUnit = viewModel.computeUnit,
@@ -69,7 +70,6 @@ fun Chat2DScreen(viewModel: MainViewModel) {
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Chat2DScreenContent(
     messages: List<com.ttt.companion.model.ChatMessage>,
@@ -79,6 +79,7 @@ fun Chat2DScreenContent(
     userName: String,
     isSpeaking: Boolean,
     audioState: MainViewModel.AudioState,
+    audioAmplitude: Float,
     llmStatus: String,
     engineName: String,
     computeUnit: String,
@@ -95,21 +96,41 @@ fun Chat2DScreenContent(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
-    val pulseAlpha by rememberInfiniteTransition(label = "pulse").animateFloat(
-        initialValue = 1f,
-        targetValue = 0.3f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "alpha"
-    )
-    
-    // Static alpha for when the LLM is busy (to save GPU cycles)
-    val displayAlpha = if (isLoading) 1f else pulseAlpha
+    val ready = modelState == LlmService.LoadState.Ready
+    val llmLoading = modelState is LlmService.LoadState.Loading
+    val isBusy = isLoading || isSpeaking || audioState != MainViewModel.AudioState.Idle
+    val hasImage = selectedImage != null
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
+    // Same single source of truth as VrmScreen: light, pill and field all agree.
+    val voiceState = when {
+        llmLoading -> VoiceState.Starting
+        audioState is MainViewModel.AudioState.Recording -> VoiceState.Listening
+        audioState is MainViewModel.AudioState.Transcribing -> VoiceState.Transcribing
+        isLoading -> VoiceState.Thinking
+        isSpeaking || audioState is MainViewModel.AudioState.Speaking -> VoiceState.Speaking
+        else -> VoiceState.Idle
+    }
+    val energyIntensity = when (voiceState) {
+        VoiceState.Idle -> 0.12f
+        VoiceState.Starting -> 0.30f
+        VoiceState.Listening -> 0.35f + 0.5f * audioAmplitude.coerceIn(0f, 1f)
+        VoiceState.Transcribing -> 0.50f
+        VoiceState.Thinking -> 0.65f
+        VoiceState.Speaking -> 0.35f + 0.5f * audioAmplitude.coerceIn(0f, 1f)
+    }
+
+    var showStartup by remember { mutableStateOf(false) }
+    LaunchedEffect(llmLoading) {
+        if (llmLoading) showStartup = true else { delay(900); showStartup = false }
+    }
+
+    val imageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let { onPickImage(it.toString()) }
+    }
+
+    // Follow streaming growth, not just new messages.
+    LaunchedEffect(messages.size, messages.lastOrNull()?.content?.length) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
     }
 
     ModalNavigationDrawer(
@@ -118,18 +139,17 @@ fun Chat2DScreenContent(
             ModalDrawerSheet(
                 drawerContainerColor = PANEL_BG,
                 drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
-                modifier = Modifier.fillMaxHeight().width(280.dp)
+                modifier = Modifier.fillMaxHeight().width(280.dp).statusBarsPadding()
             ) {
                 Spacer(Modifier.height(48.dp))
                 Text("MENU", modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 28.dp), color = Color.White.copy(alpha = 0.1f))
                 Spacer(Modifier.height(16.dp))
-
                 NavigationDrawerItem(
                     label = { Text(userName.uppercase(), color = Color.White) },
                     selected = false,
                     onClick = { scope.launch { drawerState.close(); onSetScreen(MainViewModel.Screen.USER) } },
-                    icon = { Icon(Icons.Default.Person, null, tint = Color(0xFF6699FF)) },
+                    icon = { Icon(Icons.Default.Person, null, tint = T.Blue) },
                     colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
                     modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                 )
@@ -137,7 +157,7 @@ fun Chat2DScreenContent(
                     label = { Text(characterName.uppercase(), color = Color.White) },
                     selected = false,
                     onClick = { scope.launch { drawerState.close(); onSetScreen(MainViewModel.Screen.CHARACTER) } },
-                    icon = { Icon(Icons.Default.Face, null, tint = Color(0xFFFF6666)) },
+                    icon = { Icon(Icons.Default.Face, null, tint = T.Coral) },
                     colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
                     modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                 )
@@ -149,16 +169,9 @@ fun Chat2DScreenContent(
                     colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
                     modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                 )
-
                 Spacer(Modifier.weight(1f))
-
-                // Debug / System Info Section
-                Column(
-                    modifier = Modifier
-                        .padding(28.dp)
-                        .alpha(0.6f)
-                ) {
-                    Text("SYSTEM INFO", color = Color(0xFF6699FF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Column(modifier = Modifier.padding(28.dp).alpha(0.6f)) {
+                    Text("SYSTEM INFO", color = T.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Spacer(Modifier.height(4.dp))
                     Text("Engine: $engineName", color = Color.White, fontSize = 11.sp)
                     Text("Backend: $computeUnit", color = Color.White, fontSize = 11.sp)
@@ -168,215 +181,126 @@ fun Chat2DScreenContent(
             }
         }
     ) {
-        Scaffold(
-            topBar = {
-                CenterAlignedTopAppBar(
-                    title = {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(characterName.uppercase(), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                            Text("LOCAL AI COMPANION", color = Color(0xFF6699FF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Default.Menu, "Menu", tint = Color.White)
-                        }
-                    },
-                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Transparent)
-                )
-            },
-            containerColor = Color(0xFF1A1A2E)
-        ) { padding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .background(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color(0xFF1A1A2E), Color(0xFF0F0F1B))
-                        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(T.Surface, T.Ink)))
+        ) {
+            // Light, not a curtain: ambient aura while the model loads, nothing blocked.
+            StartupAura(active = llmLoading, modifier = Modifier.fillMaxSize())
+
+            Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                // Quiet header instead of the letterspaced sci-fi top bar.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassIconButton(
+                        icon = Icons.Default.Menu,
+                        contentDescription = "Menu",
+                        tint = T.TextPrimary,
+                        onClick = { scope.launch { drawerState.open() } }
                     )
-            ) {
-                // Background Glow
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(200.dp)
-                        .background(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color(0xFF6699FF).copy(alpha = 0.05f), Color.Transparent),
-                                radius = 500f
-                            )
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(
+                            characterName,
+                            color = T.TextPrimary,
+                            fontFamily = T.DisplayFont,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                )
-
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(vertical = 16.dp)
-                        ) {
-                            items(messages) { msg ->
-                                val isUser = msg.role == "user"
-                                ChatBubble(msg, isUser, characterName, userName, showStats)
-                            }
-                            if (isLoading) {
-                                item {
-                                    StatusIndicator("$characterName is thinking...", Color(0xFF6699FF), displayAlpha)
-                                }
-                            }
-                            if (audioState is MainViewModel.AudioState.Speaking) {
-                                item {
-                                    StatusIndicator("$characterName is speaking...", Color(0xFFFF6666), displayAlpha, Icons.AutoMirrored.Filled.VolumeUp)
-                                }
-                            }
-                            if (audioState is MainViewModel.AudioState.Recording) {
-                                item {
-                                    StatusIndicator("Listening...", Color(0xFFFF4444), displayAlpha)
-                                }
-                            }
-                            if (audioState is MainViewModel.AudioState.Transcribing) {
-                                item {
-                                    StatusIndicator("Transcribing...", Color(0xFFB0C8FF), displayAlpha)
-                                }
-                            }
-                        }
-
-                        // LLM Loading Overlay for 2D Mode
-                        if (modelState is LlmService.LoadState.Loading) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.9f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(80.dp)
-                                            .background(Color(0xFF6699FF).copy(alpha = 0.1f), RoundedCornerShape(40.dp))
-                                            .padding(20.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Default.Memory, null, tint = Color(0xFF6699FF), modifier = Modifier.size(40.dp).alpha(displayAlpha))
-                                    }
-                                    Spacer(Modifier.height(24.dp))
-                                    Text("IGNITING LOCAL AI", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                                    Text(llmStatus, color = Color.Gray, fontSize = 10.sp)
-                                }
-                            }
-                        }
+                        Text("LOCAL AI COMPANION", color = T.TextSecondary, fontSize = 10.sp, letterSpacing = 1.sp)
                     }
+                }
 
-                    // Input Area
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = PANEL_BG,
-                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(vertical = 16.dp)
+                ) {
+                    items(messages) { msg ->
+                        // animateItem(): foundation 1.7+. On older versions drop the modifier.
+                        ChatBubble(msg, msg.role == "user", showStats, Modifier.animateItem())
+                    }
+                }
+
+                // Bottom stack rides the same energy field as the Vrm screen.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .energyField(
+                            colors = voiceState.glowColors(),
+                            intensity = energyIntensity,
+                            level = audioAmplitude,
+                            driftMs = if (voiceState == VoiceState.Thinking) 3800 else 6000
+                        )
+                        .navigationBarsPadding()
+                        .imePadding()
+                ) {
+                    AnimatedVisibility(
+                        visible = showStartup,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
                     ) {
-                        Column {
-                            // Image Preview if selected
-                            if (selectedImage != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(16.dp)
-                                        .size(80.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color.White.copy(alpha = 0.1f))
-                                ) {
-                                    // In a real app we'd use AsyncImage/Coil here.
-                                    // For now just show a placeholder icon and path
-                                    Icon(Icons.Default.Image, null, tint = Color.White, modifier = Modifier.align(Alignment.Center))
-                                    IconButton(
-                                        onClick = { onPickImage(null) },
-                                        modifier = Modifier.align(Alignment.TopEnd).size(24.dp).background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                                    ) {
-                                        Icon(Icons.Default.Close, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
+                        StartupCard(
+                            showAvatar = false,
+                            avatarDone = true,
+                            avatarDetail = "",
+                            modelDone = !llmLoading,
+                            modelDetail = llmStatus,
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp)
+                        )
+                    }
 
-                            Row(
-                                modifier = Modifier
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                                    .navigationBarsPadding(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                val isBusy = isLoading || isSpeaking || audioState != MainViewModel.AudioState.Idle
-                                val ready = modelState == LlmService.LoadState.Ready
-                                
-                                val imageLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-                                    contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
-                                ) { uri ->
-                                    uri?.let { onPickImage(it.toString()) }
-                                }
-
-                                if (isMultimodal) {
-                                    IconButton(
-                                        onClick = { imageLauncher.launch("image/*") },
-                                        enabled = ready && !isBusy
-                                    ) {
-                                        Icon(
-                                            Icons.Default.AddPhotoAlternate,
-                                            "Attach Image",
-                                            tint = if (selectedImage != null) Color(0xFF6699FF) else Color.White
-                                        )
-                                    }
-                                }
-
-                                OutlinedTextField(
-                                    value = inputText,
-                                    onValueChange = { inputText = it },
-                                    modifier = Modifier.weight(1f),
-                                    placeholder = { Text("Type a message...", color = Color.Gray) },
-                                    enabled = ready && !isBusy,
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(24.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = Color(0xFF6699FF),
-                                        unfocusedBorderColor = Color(0xFF333344),
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
-                                        cursorColor = Color(0xFF6699FF)
-                                    )
-                                )
-                                
-                                IconButton(
-                                    onClick = {
-                                        if (isBusy) onToggleMic()
-                                        else if (inputText.isNotBlank() || selectedImage != null) { onSendMessage(inputText); inputText = "" }
-                                        else onToggleMic()
-                                    },
-                                    enabled = ready,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .background(
-                                            if (isBusy) Color(0xFFFF6666).copy(alpha = 0.2f)
-                                            else Color(0xFF6699FF).copy(alpha = 0.1f),
-                                            RoundedCornerShape(24.dp)
-                                        )
-                                ) {
-                                    val icon = when {
-                                        isBusy -> Icons.Default.Stop
-                                        inputText.isNotBlank() || selectedImage != null -> Icons.AutoMirrored.Filled.Send
-                                        else -> Icons.Default.Mic
-                                    }
-                                    val tint = when {
-                                        isBusy -> Color(0xFFFF6666)
-                                        inputText.isNotBlank() || selectedImage != null -> Color(0xFF6699FF)
-                                        else -> Color.White
-                                    }
-                                    Icon(imageVector = icon, contentDescription = null, tint = tint)
-                                }
+                    AnimatedVisibility(
+                        visible = hasImage,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .padding(start = 20.dp, top = 8.dp)
+                                .clip(CircleShape)
+                                .background(T.Surface.copy(alpha = 0.9f))
+                                .border(1.dp, T.Hairline, CircleShape)
+                                .padding(start = 12.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Image, null, tint = T.Blue, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Image attached", color = T.TextPrimary, fontSize = 13.sp)
+                            IconButton(onClick = { onPickImage(null) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.Close, "Remove image", tint = T.TextSecondary, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
+
+                    InputPill(
+                        text = inputText,
+                        onTextChange = { inputText = it },
+                        placeholder = when {
+                            ready -> "Say something"
+                            llmLoading -> "Starting up…"
+                            else -> "Chat model not loaded"
+                        },
+                        ready = ready,
+                        isBusy = isBusy,
+                        hasImage = hasImage,
+                        isMultimodal = isMultimodal,
+                        voiceState = voiceState,
+                        level = audioAmplitude,
+                        onAttach = { imageLauncher.launch("image/*") },
+                        onSend = { onSendMessage(inputText); inputText = "" },
+                        onPrimary = {
+                            if (isBusy) onToggleMic()
+                            else if (inputText.isNotBlank() || hasImage) { onSendMessage(inputText); inputText = "" }
+                            else onToggleMic()
+                        },
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp)
+                    )
                 }
             }
         }
@@ -385,65 +309,51 @@ fun Chat2DScreenContent(
 
 @Composable
 fun ChatBubble(
-    msg: com.ttt.companion.model.ChatMessage, 
-    isUser: Boolean, 
-    charName: String,
-    userName: String,
-    showStats: Boolean
+    msg: com.ttt.companion.model.ChatMessage,
+    isUser: Boolean,
+    showStats: Boolean,
+    modifier: Modifier = Modifier
 ) {
     var showDetail by remember { mutableStateOf(false) }
-
     if (showDetail && msg.performanceStats != null) {
         PerformanceStatsDialog(msg.performanceStats) { showDetail = false }
     }
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
-    ) {
-        Text(
-            text = if (isUser) userName.uppercase() else charName.uppercase(),
-            color = if (isUser) Color(0xFF6699FF) else Color(0xFFFF6666),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-        )
-        Surface(
-            color = if (isUser) Color(0xFF252545) else Color(0xFF333344).copy(alpha = 0.5f),
-            shape = RoundedCornerShape(
-                topStart = if (isUser) 16.dp else 4.dp,
-                topEnd = if (isUser) 4.dp else 16.dp,
-                bottomStart = 16.dp,
-                bottomEnd = 16.dp
-            ),
-            border = if (isUser) BorderStroke(1.dp, Color(0xFF6699FF).copy(alpha = 0.3f)) else null
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                if (isUser && msg.hasImage) {
-                    Icon(
-                        Icons.Default.Image, 
-                        null, 
-                        tint = Color(0xFF6699FF), 
-                        modifier = Modifier.size(16.dp).padding(bottom = 4.dp).align(Alignment.End)
-                    )
-                }
-                Text(
-                    text = msg.content,
-                    color = Color.White,
-                    fontSize = 14.sp
-                )
+    // Same bubble grammar as HistorySheet: user = navy tail bubble, companion = plain text.
+    if (isUser) {
+        Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            Text(
+                msg.content,
+                modifier = Modifier
+                    .widthIn(max = 280.dp)
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp))
+                    .background(T.Navy)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                color = T.TextPrimary,
+                fontSize = 15.sp,
+                lineHeight = 21.sp
+            )
+            if (msg.hasImage) {
+                Icon(Icons.Default.Image, null, tint = T.Blue, modifier = Modifier.padding(top = 4.dp).size(16.dp))
             }
         }
-
-        if (!isUser && showStats && msg.performanceStats != null) {
+    } else {
+        Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
             Text(
-                text = "${msg.performanceStats.totalTime}ms | ${"%.1f".format(msg.performanceStats.tokensPerSec)} t/s",
-                color = Color.Gray,
-                fontSize = 9.sp,
-                modifier = Modifier
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                    .clickable { showDetail = true }
+                msg.content,
+                modifier = Modifier.fillMaxWidth(0.92f),
+                color = T.TextPrimary,
+                fontSize = 15.sp,
+                lineHeight = 22.sp
             )
+            if (showStats && msg.performanceStats != null) {
+                Text(
+                    text = "${msg.performanceStats.totalTime} ms, ${"%.1f".format(msg.performanceStats.tokensPerSec)} t/s",
+                    color = T.Blue.copy(alpha = 0.8f),
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 4.dp).clickable { showDetail = true }
+                )
+            }
         }
     }
 }
@@ -452,47 +362,26 @@ fun ChatBubble(
 fun PerformanceStatsDialog(stats: com.ttt.companion.model.PerformanceStats, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF1A1A2E),
-        title = { Text("Inference Details", color = Color.White, fontSize = 18.sp) },
+        containerColor = T.Surface,
+        title = { Text("Inference details", color = T.TextPrimary, fontSize = 18.sp) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatRow("Engine", stats.engine)
                 StatRow("Backend", stats.backend)
-                StatRow("Time to First Token", "${stats.ttft}ms")
-                StatRow("Total Generation Time", "${stats.totalTime}ms")
-                StatRow("Token Count", "${stats.tokenCount}")
-                StatRow("Average Speed", "${"%.2f".format(stats.tokensPerSec)} tok/s")
+                StatRow("Time to first token", "${stats.ttft} ms")
+                StatRow("Total generation time", "${stats.totalTime} ms")
+                StatRow("Token count", "${stats.tokenCount}")
+                StatRow("Average speed", "${"%.2f".format(stats.tokensPerSec)} tok/s")
             }
         },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("CLOSE", color = Color(0xFF6699FF))
-            }
-        }
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = T.Blue) } }
     )
 }
 
 @Composable
 fun StatRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = Color.Gray, fontSize = 12.sp)
-        Text(value, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-fun StatusIndicator(text: String, color: Color, alpha: Float, icon: androidx.compose.ui.graphics.vector.ImageVector? = null) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.alpha(alpha).padding(vertical = 4.dp)
-    ) {
-        if (icon != null) {
-            Icon(icon, null, tint = color, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(6.dp))
-        } else {
-            Box(modifier = Modifier.size(6.dp).background(color, RoundedCornerShape(3.dp)))
-            Spacer(Modifier.width(8.dp))
-        }
-        Text(text = text, color = color, fontSize = 12.sp, fontStyle = FontStyle.Italic)
+        Text(label, color = T.TextSecondary, fontSize = 12.sp)
+        Text(value, color = T.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }

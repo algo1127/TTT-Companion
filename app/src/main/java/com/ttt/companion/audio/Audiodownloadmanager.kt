@@ -89,10 +89,14 @@ class AudioDownloadManager(private val context: Context) {
             val temp     = File(dir, "${f.filename}.part")
             val existing = if (temp.exists()) temp.length() else 0L
 
-            // Already have this file — skip
-            if (target.exists() && target.length() > 0L) {
+            val targetIsValid = target.exists() && target.length() > 0L &&
+                (f.sha256 == null || verifyChecksum(target, f.sha256))
+            if (targetIsValid) {
                 Log.d("AudioDL", "[$phaseLabel] ${f.filename} already present — skipping")
                 return@forEachIndexed
+            }
+            if (target.exists() && !target.delete()) {
+                throw Exception("Could not remove invalid download: ${target.absolutePath}")
             }
 
             Log.d("AudioDL", "[$phaseLabel] Downloading ${f.filename} (resume from ${existing}B)")
@@ -146,14 +150,15 @@ class AudioDownloadManager(private val context: Context) {
                     throw Exception("Received HTML instead of binary for ${f.filename} (possibly a 404/redirect error page)")
                 }
 
-                val contentLen  = finalConn.contentLengthLong
-                val totalBytes  = if (contentLen > 0) contentLen + existing else -1L
-                var bytesWritten = existing
+                val contentLen = finalConn.contentLengthLong
+                val resumeOffset = if (existing > 0 && status == HttpURLConnection.HTTP_PARTIAL) existing else 0L
+                val totalBytes = if (contentLen > 0) contentLen + resumeOffset else -1L
+                var bytesWritten = resumeOffset
                 var lastUpdateMillis = 0L
 
                 finalConn.inputStream.use { input ->
                     // Append to temp file if resuming, otherwise overwrite
-                    val fos = FileOutputStream(temp, existing > 0)
+                    val fos = FileOutputStream(temp, resumeOffset > 0)
                     fos.use { output ->
                         val buf = ByteArray(65536) // 64KB buffer
                         var read: Int
@@ -192,7 +197,9 @@ class AudioDownloadManager(private val context: Context) {
                     }
                 }
 
-                temp.renameTo(target)
+                if (!temp.renameTo(target)) {
+                    throw Exception("Could not move download into place: ${target.absolutePath}")
+                }
                 Log.i("AudioDL", "[$phaseLabel] ${f.filename} → saved (${target.length()} bytes)")
             }
         }

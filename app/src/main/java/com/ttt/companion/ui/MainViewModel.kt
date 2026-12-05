@@ -338,6 +338,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ttsService.setAmplitudeListener { amp ->
             _audioAmplitude.value = amp
         }
+        voiceRecorder.setAmplitudeListener { amp ->
+            _audioAmplitude.value = amp
+        }
         // Load memory asynchronously
         viewModelScope.launch {
             val memoryBlock = memoryManager.buildMemoryBlock(character.id)

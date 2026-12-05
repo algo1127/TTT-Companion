@@ -13,6 +13,9 @@ object AudioConfig {
         val displayName: String,
         val description: String,
         val sizeLabel: String,
+        val downloadSizeGb: Float,
+        val recommendedRamGb: Float,
+        val isRecommended: Boolean = false,
         val isMultilingual: Boolean,
         val subDir: String,
         val files: List<DownloadFile>
@@ -27,6 +30,9 @@ object AudioConfig {
             displayName = "Whisper Tiny (EN)",
             description = "Fastest, optimized for English. Great for most phones.",
             sizeLabel = "87 MB",
+            downloadSizeGb = 0.087f,
+            recommendedRamGb = 0.2f,
+            isRecommended = true,
             isMultilingual = false,
             subDir = "models/whisper-tiny-en",
             files = listOf(
@@ -40,6 +46,8 @@ object AudioConfig {
             displayName = "Whisper Base (EN)",
             description = "Better accuracy than Tiny while remaining very fast.",
             sizeLabel = "145 MB",
+            downloadSizeGb = 0.145f,
+            recommendedRamGb = 0.3f,
             isMultilingual = false,
             subDir = "models/whisper-base-en",
             files = listOf(
@@ -53,6 +61,8 @@ object AudioConfig {
             displayName = "Whisper Small",
             description = "High fidelity. Supports multiple languages.",
             sizeLabel = "480 MB",
+            downloadSizeGb = 0.48f,
+            recommendedRamGb = 1.0f,
             isMultilingual = true,
             subDir = "models/whisper-small",
             files = listOf(
@@ -66,6 +76,8 @@ object AudioConfig {
             displayName = "Whisper Medium",
             description = "Professional accuracy. Recommended for powerful devices.",
             sizeLabel = "1.5 GB",
+            downloadSizeGb = 1.5f,
+            recommendedRamGb = 2.5f,
             isMultilingual = true,
             subDir = "models/whisper-medium",
             files = listOf(
@@ -79,6 +91,8 @@ object AudioConfig {
             displayName = "Whisper Turbo",
             description = "Large-v3 quality with Medium-level speed. Best for high-end phones.",
             sizeLabel = "1.6 GB",
+            downloadSizeGb = 1.6f,
+            recommendedRamGb = 2.8f,
             isMultilingual = true,
             subDir = "models/whisper-turbo",
             files = listOf(
@@ -92,6 +106,8 @@ object AudioConfig {
             displayName = "Whisper Large-v3",
             description = "State-of-the-art accuracy. Very heavy on RAM and GPU.",
             sizeLabel = "3.0 GB",
+            downloadSizeGb = 3.0f,
+            recommendedRamGb = 5.0f,
             isMultilingual = true,
             subDir = "models/whisper-large-v3",
             files = listOf(
@@ -125,16 +141,17 @@ object AudioConfig {
 
     const val TTS_REF_SAMPLE_RATE = 24_000
 
-    private const val KOKORO_HF = "$HF_BASE/kokoro-multi-lang-v1_0/resolve/main"
+    private const val KOKORO_REVISION = "f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b"
+    private const val KOKORO_HF = "$HF_BASE/kokoro-multi-lang-v1_0/resolve/$KOKORO_REVISION"
     private const val DATA_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2"
 
     val TTS_FILES = listOf(
-        DownloadFile(TTS_MODEL_FILE,   "$KOKORO_HF/model.onnx"),
-        DownloadFile(TTS_VOICES_FILE,  "$KOKORO_HF/voices.bin"),
-        DownloadFile(TTS_TOKENS_FILE,  "$KOKORO_HF/tokens.txt"),
-        DownloadFile(TTS_LEXICON_EN_US, "$KOKORO_HF/lexicon-us-en.txt"),
-        DownloadFile(TTS_LEXICON_EN_GB, "$KOKORO_HF/lexicon-gb-en.txt"),
-        DownloadFile(TTS_LEXICON_ZH,    "$KOKORO_HF/lexicon-zh.txt"),
+        DownloadFile(TTS_MODEL_FILE, "$KOKORO_HF/model.onnx", "b40f62b166ac8164b0627ef48a0b358eda0985e272fb03ef5252e7206305da11"),
+        DownloadFile(TTS_VOICES_FILE, "$KOKORO_HF/voices.bin", "1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29"),
+        DownloadFile(TTS_TOKENS_FILE, "$KOKORO_HF/tokens.txt"),
+        DownloadFile(TTS_LEXICON_EN_US, "$KOKORO_HF/lexicon-us-en.txt", "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14"),
+        DownloadFile(TTS_LEXICON_EN_GB, "$KOKORO_HF/lexicon-gb-en.txt", "c4cbb37316f62210dff52718a7afcaae24f50c032cc75ab47ae67b831d1049e7"),
+        DownloadFile(TTS_LEXICON_ZH, "$KOKORO_HF/lexicon-zh.txt", "902bc2d20ac7c449c5ecbbbb23c89d12119c03ed5b8ed27f114f0260c9e35229"),
         DownloadFile(TTS_DATA_TAR_BZ2, DATA_URL)
     )
 

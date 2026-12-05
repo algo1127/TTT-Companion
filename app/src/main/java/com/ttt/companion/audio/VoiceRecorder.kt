@@ -1,6 +1,7 @@
 package com.ttt.companion.audio
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioFormat
@@ -30,6 +31,11 @@ class VoiceRecorder(private val context: Context) {
 
     /** Set to true from any thread to stop the ongoing recording. */
     @Volatile var stopFlag = false
+    private var amplitudeListener: ((Float) -> Unit)? = null
+
+    fun setAmplitudeListener(listener: ((Float) -> Unit)?) {
+        amplitudeListener = listener
+    }
 
     private val sampleRate   = AudioConfig.STT_SAMPLE_RATE
     private val channelCfg   = AudioFormat.CHANNEL_IN_MONO
@@ -46,6 +52,7 @@ class VoiceRecorder(private val context: Context) {
      * Must be called from a coroutine; it runs entirely on [Dispatchers.IO].
      * Returns null if permission was not granted.
      */
+    @SuppressLint("MissingPermission")
     suspend fun startRecording(): File? = withContext(Dispatchers.IO) @androidx.annotation.RequiresPermission(
         android.Manifest.permission.RECORD_AUDIO
     ) {
@@ -79,15 +86,23 @@ class VoiceRecorder(private val context: Context) {
                 val read = recorder.read(readBuffer, 0, readBuffer.size)
                 if (read > 0) {
                     byteBuffer.clear()
+                    var sumSquares = 0.0f
                     for (i in 0 until read) {
-                        byteBuffer.putShort(readBuffer[i])
+                        val s = readBuffer[i]
+                        byteBuffer.putShort(s)
+                        val norm = s / 32768.0f
+                        sumSquares += norm * norm
                     }
+                    val rms = (kotlin.math.sqrt(sumSquares / read) * 4.0f).coerceIn(0.0f, 1.0f)
+                    amplitudeListener?.invoke(rms)
+
                     outputStream.write(byteBuffer.array(), 0, read * 2)
                 }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Recording error", e)
         } finally {
+            amplitudeListener?.invoke(0f)
             try {
                 recorder.stop()
             } catch (_: Exception) { /* ignore */ }

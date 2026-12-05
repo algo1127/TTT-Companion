@@ -214,6 +214,17 @@ func load_vrm_from_path(path: String) -> Node:
 
 	return final_node
 
+func load_vrma_scene_from_vault_bytes(bytes: PackedByteArray) -> Array:
+	if bytes.is_empty():
+		return []
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	state.handle_binary_image = GLTFState.HANDLE_BINARY_EMBED_AS_UNCOMPRESSED
+	if doc.append_from_buffer(bytes, "", state, 0) == OK:
+		var scene = doc.generate_scene(state)
+		return [scene, state]
+	return []
+
 func load_vrma_from_path(path: String) -> AnimationLibrary:
 	last_rests = {}
 	var doc := GLTFDocument.new()

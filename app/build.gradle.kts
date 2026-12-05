@@ -109,11 +109,7 @@ abstract class PackAnimVaultTask : DefaultTask() {
 
         for (f in animFiles) {
             val animKey = f.nameWithoutExtension.lowercase(Locale.ROOT)
-            val rawPayload = if (f.name.endsWith(".json", ignoreCase = true)) {
-                Files.readAllBytes(f.toPath())
-            } else {
-                convertGlbToCustomTrackBinary(f, animKey)
-            }
+            val rawPayload = Files.readAllBytes(f.toPath())
             val compressed = zlibCompress(rawPayload)
 
             val entryId = hmacSha256(masterKey, ("anim:$animKey").toByteArray(StandardCharsets.UTF_8))
@@ -166,6 +162,7 @@ abstract class PackAnimVaultTask : DefaultTask() {
         }?.sortedBy { it.name } ?: emptyList()
     }
 
+    @Suppress("UnusedPrivateMember", "unused")
     private fun convertGlbToCustomTrackBinary(file: File, fallbackStem: String): ByteArray {
         val glb = Files.readAllBytes(file.toPath())
         val buf = ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN)
@@ -636,7 +633,7 @@ android {
         minSdk = 27
         targetSdk = 36
         versionCode = 5
-        versionName = "2026-11-17D"
+        versionName = "2026-12-05A"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

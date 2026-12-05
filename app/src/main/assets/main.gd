@@ -114,6 +114,74 @@ func _on_expression_requested(expr_name: String, weight: float, duration: float)
 func _on_fps_limit_requested(fps: int):
 	Engine.max_fps = fps
 
+func _setup_vrma_scene_retarget(vrma_scene: Node, state: GLTFState) -> bool:
+	if not avatar or not vrma_scene or not state: return false
+
+	var old_vrma = avatar.get_node_or_null("ActiveVRMAScene")
+	if old_vrma: old_vrma.queue_free()
+
+	vrma_scene.name = "ActiveVRMAScene"
+	avatar.add_child(vrma_scene)
+
+	var target_skel = _find_skeleton(avatar)
+	var anim_player = _find_animation_player(vrma_scene)
+
+	if target_skel:
+		var json: Dictionary = state.get_json()
+		var human_bones: Dictionary = json.get("extensions", {}).get("VRMC_vrm_animation", {}).get("humanoid", {}).get("humanBones", {})
+		var nodes_arr: Array = json.get("nodes", [])
+
+		var vrma_skel := Skeleton3D.new()
+		vrma_skel.name = "VRMAVirtualSkeleton"
+		vrma_scene.add_child(vrma_skel)
+
+		var bone_node_pairs: Array = []
+
+		for vrm_bone_key in human_bones.keys():
+			var node_idx: int = int(human_bones[vrm_bone_key].get("node", -1))
+			if node_idx >= 0 and node_idx < nodes_arr.size():
+				var raw_name: String = nodes_arr[node_idx].get("name", "")
+				var godot_bone_name: String = vrm_bone_key.left(1).to_upper() + vrm_bone_key.substr(1)
+				var bone_node: Node3D = vrma_scene.find_child(raw_name, true, false) as Node3D
+				if bone_node:
+					var b_idx: int = vrma_skel.add_bone(godot_bone_name)
+					vrma_skel.set_bone_rest(b_idx, bone_node.transform)
+					bone_node_pairs.append({ "bone_idx": b_idx, "node": bone_node, "parent_raw": bone_node.get_parent() })
+
+		for pair in bone_node_pairs:
+			var p_node = pair["parent_raw"]
+			if p_node and p_node is Node3D:
+				for other in bone_node_pairs:
+					if other["node"] == p_node:
+						vrma_skel.set_bone_parent(pair["bone_idx"], other["bone_idx"])
+						break
+
+		vrma_skel.set_meta("bone_node_pairs", bone_node_pairs)
+		vrma_skel.set_meta("target_skel", target_skel)
+		print("[Godot] VRMAVirtualSkeleton ready with ", bone_node_pairs.size(), " bones")
+
+	var avatar_anim = _find_animation_player(avatar)
+	if avatar_anim:
+		avatar_anim.stop()
+		for lib_name in avatar_anim.get_animation_library_list():
+			avatar_anim.remove_animation_library(lib_name)
+
+	if anim_player:
+		var anims = anim_player.get_animation_list()
+		if anims.size() > 0:
+			var anim_name = anims[0]
+			for n in anims:
+				if n.to_lower().contains("idle") or n.to_lower().contains("idle_1") or n.to_lower().contains("pose"):
+					anim_name = n
+					break
+			var anim = anim_player.get_animation(anim_name)
+			if anim:
+				anim.loop_mode = Animation.LOOP_LINEAR
+				anim_player.play(anim_name)
+				print("[Godot] Successfully playing virtual skeleton animation: ", anim_name)
+				return true
+	return false
+
 func _on_load_anim_requested(path: String):
 	print("[Godot] load_anim_requested: ", path)
 	if not avatar:
@@ -131,8 +199,15 @@ func _on_load_anim_requested(path: String):
 			var plugin = Engine.get_singleton("GodotVrmPlugin")
 			var bytes: PackedByteArray = plugin.fetchVaultAnim(anim_key)
 			if not bytes.is_empty():
-				lib = vrm_loader.load_vault_anim_from_bytes(bytes)
-				bytes.clear()
+				if bytes.size() >= 4 and bytes[0] == 103 and bytes[1] == 108 and bytes[2] == 84 and bytes[3] == 70:
+					var result = vrm_loader.load_vrma_scene_from_vault_bytes(bytes)
+					bytes.clear()
+					if result.size() >= 2:
+						if _setup_vrma_scene_retarget(result[0], result[1]):
+							return
+				else:
+					lib = vrm_loader.load_vault_anim_from_bytes(bytes)
+					bytes.clear()
 	elif path.to_lower().ends_with(".json"):
 		var resolved_path = _resolve_path(path)
 		var target_path = resolved_path if FileAccess.file_exists(resolved_path) else path
@@ -147,77 +222,16 @@ func _on_load_anim_requested(path: String):
 			print("Error: Target VRMA file path not found: ", path)
 			return
 
-		# Use Godot 4 native RetargetModifier3D workflow with virtual Skeleton3D for .vrma / .glb animation files
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
 		state.handle_binary_image = GLTFState.HANDLE_BINARY_EMBED_AS_UNCOMPRESSED
 		if doc.append_from_file(target_path, state, 0) == OK:
 			var vrma_scene = doc.generate_scene(state)
 			if vrma_scene:
-				var old_vrma = avatar.get_node_or_null("ActiveVRMAScene")
-				if old_vrma: old_vrma.queue_free()
+				if _setup_vrma_scene_retarget(vrma_scene, state):
+					return
 
-				vrma_scene.name = "ActiveVRMAScene"
-				avatar.add_child(vrma_scene)
-
-				var target_skel = _find_skeleton(avatar)
-				var anim_player = _find_animation_player(vrma_scene)
-
-				if target_skel:
-					# 1. Map VRMC_vrm_animation bone names -> the actual Node3D nodes inside vrma_scene
-					var json: Dictionary = state.get_json()
-					var human_bones: Dictionary = json.get("extensions", {}).get("VRMC_vrm_animation", {}).get("humanoid", {}).get("humanBones", {})
-					var nodes_arr: Array = json.get("nodes", [])
-
-					var vrma_skel := Skeleton3D.new()
-					vrma_skel.name = "VRMAVirtualSkeleton"
-					vrma_scene.add_child(vrma_skel)
-
-					var bone_node_pairs: Array = [] # Array of { "bone_idx": int, "node": Node3D }
-
-					for vrm_bone_key in human_bones.keys():
-						var node_idx: int = int(human_bones[vrm_bone_key].get("node", -1))
-						if node_idx >= 0 and node_idx < nodes_arr.size():
-							var raw_name: String = nodes_arr[node_idx].get("name", "")
-							var godot_bone_name: String = vrm_bone_key.left(1).to_upper() + vrm_bone_key.substr(1)
-							var bone_node: Node3D = vrma_scene.find_child(raw_name, true, false) as Node3D
-							if bone_node:
-								var b_idx: int = vrma_skel.add_bone(godot_bone_name)
-								vrma_skel.set_bone_rest(b_idx, bone_node.transform)
-								bone_node_pairs.append({ "bone_idx": b_idx, "node": bone_node, "parent_raw": bone_node.get_parent() })
-
-					for pair in bone_node_pairs:
-						var p_node = pair["parent_raw"]
-						if p_node and p_node is Node3D:
-							for other in bone_node_pairs:
-								if other["node"] == p_node:
-									vrma_skel.set_bone_parent(pair["bone_idx"], other["bone_idx"])
-									break
-
-					vrma_skel.set_meta("bone_node_pairs", bone_node_pairs)
-					vrma_skel.set_meta("target_skel", target_skel)
-					print("[Godot] VRMAVirtualSkeleton ready with ", bone_node_pairs.size(), " bones")
-
-				var avatar_anim = _find_animation_player(avatar)
-				if avatar_anim:
-					avatar_anim.stop()
-					for lib_name in avatar_anim.get_animation_library_list():
-						avatar_anim.remove_animation_library(lib_name)
-
-				if anim_player:
-					var anims = anim_player.get_animation_list()
-					if anims.size() > 0:
-						var anim_name = anims[0]
-						for n in anims:
-							if n.to_lower().contains("idle") or n.to_lower().contains("idle_1") or n.to_lower().contains("pose"):
-								anim_name = n
-								break
-						var anim = anim_player.get_animation(anim_name)
-						if anim:
-							anim.loop_mode = Animation.LOOP_LINEAR
-							anim_player.play(anim_name)
-							print("[Godot] Successfully playing virtual skeleton animation: ", anim_name)
-							return
+		lib = vrm_loader.load_vrma_from_path(target_path)
 
 		lib = vrm_loader.load_vrma_from_path(target_path)
 

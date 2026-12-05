@@ -22,6 +22,7 @@ class TtsService(private val context: Context) {
     private val TAG = "TtsService"
 
     private var tts: OfflineTts? = null
+    private val ttsLock = Any()
     private var currentTrack: AudioTrack? = null
     private var stopFlag = false
     private var amplitudeListener: ((Float) -> Unit)? = null
@@ -123,7 +124,12 @@ class TtsService(private val context: Context) {
                 maxNumSentences = 1
             )
 
-            tts = OfflineTts(null, config)
+            synchronized(ttsLock) {
+                val replacement = OfflineTts(null, config)
+                val previous = tts
+                tts = replacement
+                previous?.free()
+            }
             Log.i(TAG, "Kokoro TTS loaded successfully")
 
             LoadState.Ready
@@ -179,16 +185,30 @@ class TtsService(private val context: Context) {
         }
     }
 
-    suspend fun speak(text: String, voiceId: Int = 0, speed: Float = 1.0f, pitch: Float = 1.0f, formant: Float = 1.0f, drive: Float = 0.2f) = withContext(Dispatchers.IO) {
-        val engine = tts ?: run {
-            Log.e(TAG, "speak() called before init()")
-            return@withContext
-        }
+    private fun sanitizeTextForTts(raw: String): String {
+        return raw
+            .replace(Regex("\\[expr:[^]]*\\]"), "")
+            .replace(Regex("[\\p{So}\\p{Cn}\\p{Cs}\\x{1F300}-\\x{1F9FF}\\x{2600}-\\x{26FF}\\x{2700}-\\x{27BF}]"), "")
+            .replace("“", "\"").replace("”", "\"")
+            .replace("‘", "'").replace("’", "'")
+            .replace("—", " ").replace("–", " ")
+            .replace("…", "...")
+            .replace(Regex("[^a-zA-Z0-9.,!?'\"\\s-]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
 
+    suspend fun speak(text: String, voiceId: Int = 0, speed: Float = 1.0f, pitch: Float = 1.0f, formant: Float = 1.0f, drive: Float = 0.2f) = withContext(Dispatchers.IO) {
         try {
             stopFlag = false
-            Log.d(TAG, "Generating TTS for: \"$text\" (voice=$voiceId, speed=$speed, pitch=$pitch, formant=$formant)")
-            val audio = engine.generate(text = text, sid = voiceId, speed = speed)
+            val sanitized = sanitizeTextForTts(text)
+            if (sanitized.isBlank()) return@withContext
+
+            Log.d(TAG, "Generating TTS for: \"$sanitized\" (voice=$voiceId, speed=$speed, pitch=$pitch, formant=$formant)")
+            val audio = generate(sanitized, voiceId, speed) ?: run {
+                Log.e(TAG, "speak() called before init()")
+                return@withContext
+            }
             
             if (stopFlag) {
                 Log.d(TAG, "TTS generation cancelled by user")
@@ -229,9 +249,11 @@ class TtsService(private val context: Context) {
                         if (textQueue.isEmpty()) null else textQueue.removeAt(0)
                     } ?: break
                     
-                    val engine = tts ?: continue
-                    Log.d(TAG, "Synthesizing: \"$text\"")
-                    val audio = engine.generate(text = text, sid = currentVoiceId, speed = currentSpeed)
+                    val sanitized = sanitizeTextForTts(text)
+                    if (sanitized.isBlank()) continue
+
+                    Log.d(TAG, "Synthesizing: \"$sanitized\"")
+                    val audio = generate(sanitized, currentVoiceId, currentSpeed) ?: continue
                     val processed = AudioDsp.processVoice(audio.samples, audio.sampleRate, VoiceCfg(pitch = currentPitch, formant = currentFormant, drive = currentDrive))
                     
                     synchronized(audioQueue) {
@@ -278,7 +300,17 @@ class TtsService(private val context: Context) {
         }
     }
 
+    private fun generate(text: String, voiceId: Int, speed: Float) = synchronized(ttsLock) {
+        tts?.generate(text = text, sid = voiceId, speed = speed)
+    }
+
     private fun playPcm(samples: FloatArray, sampleRate: Int) {
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_FLOAT
+        ).coerceAtLeast(4096)
+
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -294,39 +326,38 @@ class TtsService(private val context: Context) {
                     .build()
             )
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(samples.size * 4)
+            .setBufferSizeInBytes(maxOf(minBuf, samples.size * 4))
             .build()
 
         currentTrack = track
+        track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
         track.play()
-        
-        val chunkSize = 4096
-        var written = 0
-        while (written < samples.size && !stopFlag) {
-            val toWrite = minOf(chunkSize, samples.size - written)
-            
-            var sumSquares = 0.0f
-            for (i in written until (written + toWrite)) {
-                val s = samples[i]
-                sumSquares += s * s
-            }
-            val rms = (kotlin.math.sqrt(sumSquares / toWrite) * 3.0f).coerceIn(0.0f, 1.0f)
-            amplitudeListener?.invoke(rms)
 
-            track.write(samples, written, toWrite, AudioTrack.WRITE_BLOCKING)
-            written += toWrite
-        }
-        
-        val frames = samples.size
-        while (track.playbackHeadPosition < frames && !stopFlag) {
+        val totalFrames = samples.size
+        val windowSize = (sampleRate * 0.045f).toInt()
+        while (track.playbackHeadPosition < totalFrames && !stopFlag) {
+            val head = track.playbackHeadPosition.coerceIn(0, totalFrames - 1)
+            val end = minOf(head + windowSize, totalFrames)
+            val count = end - head
+            if (count > 0) {
+                var sumSquares = 0.0f
+                for (i in head until end) {
+                    val s = samples[i]
+                    sumSquares += s * s
+                }
+                val rms = (kotlin.math.sqrt(sumSquares / count) * 3.5f).coerceIn(0.0f, 1.0f)
+                amplitudeListener?.invoke(rms)
+            }
             try {
-                Thread.sleep(10)
+                Thread.sleep(30)
             } catch (_: Exception) { break }
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) break
         }
 
         amplitudeListener?.invoke(0.0f)
-        track.stop()
+        try {
+            track.stop()
+        } catch (_: Exception) {}
         track.release()
         currentTrack = null
     }
@@ -354,10 +385,13 @@ class TtsService(private val context: Context) {
     }
 
     fun release() {
-        tts?.free()
-        tts = null
+        synchronized(ttsLock) {
+            val engine = tts
+            tts = null
+            engine?.free()
+        }
         Log.d(TAG, "TTS released")
     }
 
-    fun isReady() = tts != null
+    fun isReady() = synchronized(ttsLock) { tts != null }
 }
