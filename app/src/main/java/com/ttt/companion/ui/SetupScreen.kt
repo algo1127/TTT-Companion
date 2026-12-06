@@ -41,6 +41,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -199,6 +200,24 @@ fun SetupScreen(viewModel: MainViewModel) {
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(T.Surface, T.Ink)))
     ) {
+        // Top action bar for quick access to Settings & User Profile during setup
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(16.dp)
+                .zIndex(10f),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { viewModel.setScreen(MainViewModel.Screen.USER) }) {
+                Icon(Icons.Default.Person, contentDescription = "User Profile", tint = Color.White)
+            }
+            IconButton(onClick = { viewModel.setScreen(MainViewModel.Screen.SETTINGS) }) {
+                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color.White)
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()

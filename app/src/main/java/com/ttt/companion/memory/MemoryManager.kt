@@ -35,7 +35,7 @@ class MemoryManager(context: Context) {
 
         if (cognitiveEnabled) {
             android.util.Log.i("MemoryManager", "Cognitive Swap initiated: Unloading main LLM...")
-            llm.unload()
+            llm.unloadSafely()
             
             try {
                 android.util.Log.i("MemoryManager", "Architect: Extracting facts from session...")
@@ -64,7 +64,7 @@ class MemoryManager(context: Context) {
         
         if (cognitiveEnabled) {
             android.util.Log.i("MemoryManager", "Manual Swap initiated: Unloading main LLM...")
-            llm.unload()
+            llm.unloadSafely()
             
             try {
                 val finalFact = architect.formatManualMemory(text)

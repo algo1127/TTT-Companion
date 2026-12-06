@@ -28,6 +28,7 @@ import com.ttt.companion.ui.SettingsScreen
 import com.ttt.companion.ui.AppModeSelectionScreen
 import com.ttt.companion.ui.Chat2DScreen
 import com.ttt.companion.ui.UserScreen
+import com.ttt.companion.ui.VoiceEnrollmentScreen
 import com.ttt.companion.ui.TestScreen
 import org.godotengine.godot.Godot
 import org.godotengine.godot.GodotHost
@@ -91,12 +92,15 @@ class MainActivity : FragmentActivity(), GodotHost {
                 val appMode by viewModel.appMode.collectAsStateWithLifecycle()
                 val useLegacyTest by viewModel.useLegacyTestScreen.collectAsStateWithLifecycle()
 
-                if (downloadState == DownloadState.Done || downloadState == DownloadState.AlreadyHave) {
-                    if (appMode == MainViewModel.AppMode.UNSET) {
-                        AppModeSelectionScreen(onModeSelected = { viewModel.setAppMode(it) })
-                    } else {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            // Always keep the active chat mode in background
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (downloadState == DownloadState.Done || downloadState == DownloadState.AlreadyHave) {
+                        if (appMode == MainViewModel.AppMode.UNSET) {
+                            AppModeSelectionScreen(
+                                onModeSelected = { viewModel.setAppMode(it) },
+                                onOpenSettings = { viewModel.setScreen(MainViewModel.Screen.SETTINGS) },
+                                onOpenUser = { viewModel.setScreen(MainViewModel.Screen.USER) }
+                            )
+                        } else {
                             if (appMode == MainViewModel.AppMode.MODE_3D) {
                                 VrmScreen(viewModel)
                             } else {
@@ -106,35 +110,43 @@ class MainActivity : FragmentActivity(), GodotHost {
                                     Chat2DScreen(viewModel)
                                 }
                             }
-
-                            // Show other screens as overlays
-                            AnimatedVisibility(
-                                visible = currentScreen == MainViewModel.Screen.CHARACTER,
-                                enter = fadeIn() + slideInHorizontally(),
-                                exit = fadeOut() + slideOutHorizontally()
-                            ) {
-                                CharacterScreen(viewModel)
-                            }
-
-                            AnimatedVisibility(
-                                visible = currentScreen == MainViewModel.Screen.SETTINGS,
-                                enter = fadeIn() + slideInHorizontally(),
-                                exit = fadeOut() + slideOutHorizontally()
-                            ) {
-                                SettingsScreen(viewModel)
-                            }
-
-                            AnimatedVisibility(
-                                visible = currentScreen == MainViewModel.Screen.USER,
-                                enter = fadeIn() + slideInHorizontally(),
-                                exit = fadeOut() + slideOutHorizontally()
-                            ) {
-                                UserScreen(viewModel, onBackClick = { viewModel.setScreen(MainViewModel.Screen.VRM) })
-                            }
                         }
+                    } else {
+                        SetupScreen(viewModel)
                     }
-                } else {
-                    SetupScreen(viewModel)
+
+                    // Overlays available at all times (including during Setup/Download/Mode Selection)
+                    AnimatedVisibility(
+                        visible = currentScreen == MainViewModel.Screen.CHARACTER,
+                        enter = fadeIn() + slideInHorizontally(),
+                        exit = fadeOut() + slideOutHorizontally()
+                    ) {
+                        CharacterScreen(viewModel)
+                    }
+
+                    AnimatedVisibility(
+                        visible = currentScreen == MainViewModel.Screen.SETTINGS,
+                        enter = fadeIn() + slideInHorizontally(),
+                        exit = fadeOut() + slideOutHorizontally()
+                    ) {
+                        SettingsScreen(viewModel)
+                    }
+
+                    AnimatedVisibility(
+                        visible = currentScreen == MainViewModel.Screen.USER,
+                        enter = fadeIn() + slideInHorizontally(),
+                        exit = fadeOut() + slideOutHorizontally()
+                    ) {
+                        UserScreen(viewModel, onBackClick = { viewModel.setScreen(MainViewModel.Screen.VRM) })
+                    }
+
+                    AnimatedVisibility(
+                        visible = currentScreen == MainViewModel.Screen.VOICE_ENROLLMENT,
+                        enter = fadeIn() + slideInHorizontally(),
+                        exit = fadeOut() + slideOutHorizontally()
+                    ) {
+                        VoiceEnrollmentScreen(viewModel, onBackClick = { viewModel.setScreen(MainViewModel.Screen.USER) })
+                    }
                 }
             }
         }

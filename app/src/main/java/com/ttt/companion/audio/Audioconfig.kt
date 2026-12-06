@@ -160,6 +160,22 @@ object AudioConfig {
     const val VOICE_SAMPLE_ASSET = "voice_samples/aria_reference.wav"
     const val VOICE_SAMPLE_DIR   = "characters/aria"
     const val VOICE_SAMPLE_FILE  = "voice_reference.wav"
+
+    // --- VAD Model (Silero VAD v4) ------------------------------------------
+
+    const val VAD_DIR = "models/silero-vad"
+    const val VAD_MODEL_FILE = "silero_vad.onnx"
+    val VAD_FILES = listOf(
+        DownloadFile(VAD_MODEL_FILE, "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx")
+    )
+
+    // --- Speaker Recognition Model (CAM++ EN) ------------------------------
+
+    const val SPEAKER_DIR = "models/speaker-camppplus"
+    const val SPEAKER_MODEL_FILE = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+    val SPEAKER_FILES = listOf(
+        DownloadFile(SPEAKER_MODEL_FILE, "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx")
+    )
 }
 
 /** A file that needs to be downloaded: (local filename, remote URL, optional sha256). */

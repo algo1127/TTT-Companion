@@ -6,8 +6,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ttt.companion.audio.AudioConfig
 import com.ttt.companion.audio.AudioDownloadManager
+import com.ttt.companion.audio.SpeakerRecognitionService
 import com.ttt.companion.audio.SttService
 import com.ttt.companion.audio.TtsService
+import com.ttt.companion.audio.VadAudioPipeline
 import com.ttt.companion.audio.VoiceRecorder
 import com.ttt.companion.llm.DownloadState
 import com.ttt.companion.llm.LlmService
@@ -15,19 +17,42 @@ import com.ttt.companion.llm.ModelDownloader
 import com.ttt.companion.llm.SetupPhase
 import com.ttt.companion.model.ChatMessage
 import com.ttt.companion.model.defaultCharacter
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import com.ttt.companion.vrm.VrmAssetHelper
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val TAG = "MainViewModel"
+    companion object {
+        private const val TAG = "MainViewModel"
+        private val EXPR_REGEX = Regex("\\[expr:([a-zA-Z_]+)]")
+        private val TOOL_CALL_REGEX = Regex("<tool_call>[\\s\\S]*?</tool_call>")
+        private val QUOTE_REGEX = Regex("[\"\u201c\u201d]")
+        private val PUNCT_REGEX = Regex("([.!?])(?=\\p{L})")
+
+        private fun cleanForTts(text: String): String {
+            return text
+                .replace(EXPR_REGEX, "")
+                .replace(TOOL_CALL_REGEX, "")
+                .replace(QUOTE_REGEX, "")
+                .replace(PUNCT_REGEX, "$1 ")
+                .trim()
+        }
+    }
 
     private val downloader    = ModelDownloader(app)
     private val audioDl       = AudioDownloadManager(app)
@@ -35,8 +60,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val sttService    = SttService(app)
     private val ttsService    = TtsService(app)
     private val voiceRecorder = VoiceRecorder(app)
+    private val speakerService = SpeakerRecognitionService(app)
+    private val vadPipeline   = VadAudioPipeline(app, sttService, speakerService)
     private val memoryManager = com.ttt.companion.memory.MemoryManager(app)
     private val toolRouter    = com.ttt.companion.tools.ToolRouter(app)
+
+    private val _continuedConversationEnabled = MutableStateFlow(
+        app.getSharedPreferences("voice_prefs", Application.MODE_PRIVATE)
+            .getBoolean("continued_conv", false)
+    )
+    val continuedConversationEnabled = _continuedConversationEnabled.asStateFlow()
+
+    private val _hasVoiceProfileEnrolled = MutableStateFlow(false)
+    val hasVoiceProfileEnrolled = _hasVoiceProfileEnrolled.asStateFlow()
 
     private val _vrmUrl = MutableStateFlow<String?>(null)
     val vrmUrl = _vrmUrl.asStateFlow()
@@ -64,13 +100,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _currentExpression = MutableStateFlow<com.ttt.companion.model.ExpressionEvent?>(null)
     val currentExpression = _currentExpression.asStateFlow()
+    private val expressionId = AtomicLong()
 
     fun triggerExpression(name: String, intensity: Float = 1.0f, duration: Float = 2.0f) {
         _currentExpression.value = com.ttt.companion.model.ExpressionEvent(
             name = name,
             intensity = intensity,
             duration = duration,
-            id = System.currentTimeMillis()
+            id = expressionId.incrementAndGet()
         )
     }
 
@@ -90,7 +127,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
     val userName = _userName.asStateFlow()
 
-    enum class Screen { VRM, SETTINGS, PROFILE, CHARACTER, TEST, USER }
+    enum class Screen { VRM, SETTINGS, PROFILE, CHARACTER, TEST, USER, VOICE_ENROLLMENT }
     private val _currentScreen = MutableStateFlow(Screen.VRM)
     val currentScreen = _currentScreen.asStateFlow()
 
@@ -242,10 +279,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val visionResolution = _visionResolution.asStateFlow()
 
     private val _nudgeType = MutableStateFlow(
-        LlmService.NudgeType.valueOf(
-            app.getSharedPreferences("llm_prefs", Application.MODE_PRIVATE)
-                .getString("nudge_type", LlmService.NudgeType.NO_THINK.name) ?: LlmService.NudgeType.NO_THINK.name
-        )
+        run {
+            val stored = app.getSharedPreferences("llm_prefs", Application.MODE_PRIVATE)
+                .getString("nudge_type", LlmService.NudgeType.NO_THINK.name)
+            LlmService.NudgeType.entries.find { it.name == stored } ?: LlmService.NudgeType.NO_THINK
+        }
     )
     val nudgeType = _nudgeType.asStateFlow()
 
@@ -343,11 +381,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         voiceRecorder.setAmplitudeListener { amp ->
             _audioAmplitude.value = amp
         }
-        // Load memory asynchronously
-        viewModelScope.launch {
-            val memoryBlock = memoryManager.buildMemoryBlock(character.id)
-            fullSystemPrompt = buildFullPrompt(_customName.value, _customPrompt.value) + "\n\n" + memoryBlock
+        vadPipeline.setAmplitudeListener { amp ->
+            if (_audioState.value == AudioState.Recording) _audioAmplitude.value = amp
         }
+        vadPipeline.setOnUtteranceStateChangedListener { state ->
+            _audioState.value = when (state) {
+                VadAudioPipeline.UtteranceState.LISTENING -> AudioState.Recording
+                VadAudioPipeline.UtteranceState.TRANSCRIBING -> AudioState.Transcribing
+                VadAudioPipeline.UtteranceState.IDLE -> when (_audioState.value) {
+                    AudioState.Recording, AudioState.Transcribing -> AudioState.Idle
+                    else -> _audioState.value
+                }
+            }
+        }
+        rebuildSystemPrompt()
     }
 
     fun startVrm() {
@@ -372,8 +419,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // Fallback timeout: clear loading overlay after 3.5s if signal was missed
             kotlinx.coroutines.delay(3500)
             if (_vrmLoading.value) {
-                Log.w(TAG, "VRM load timeout fallback — clearing loading overlay")
-                _vrmLoading.value = false
+                Log.w(TAG, "VRM load timeout fallback — triggering onVrmLoaded()")
+                onVrmLoaded()
             }
         }
     }
@@ -395,12 +442,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // Application-scoped supervisor scope for background downloads that survive UI navigation
-    private val backgroundDownloadScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val backgroundDownloadScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + CoroutineExceptionHandler { _, e ->
+        Log.e(TAG, "Background download unhandled exception", e)
+        _downloadState.value = DownloadState.Failed(e.message ?: "Unknown error")
+    })
+
+    private var downloadJob: Job? = null
+    private val loadMutex = Mutex()
 
     // --- Download sequence --------------------------------------------------
 
     fun startDownload() {
-        backgroundDownloadScope.launch {
+        if (downloadJob?.isActive == true) return
+        downloadJob = backgroundDownloadScope.launch {
             val llmVariant = com.ttt.companion.llm.ModelConfig.getLlmVariant(_selectedLlmId.value)
             if (!downloader.isModelReady(llmVariant)) {
                 downloader.download(llmVariant) { state -> _downloadState.value = state }
@@ -436,9 +490,55 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
             }
+
+            // Download VAD & CAM++ Speaker Recognition models
+            if (!audioDl.areFilesReady(AudioConfig.VAD_DIR, AudioConfig.VAD_FILES)) {
+                try {
+                    audioDl.downloadAll(AudioConfig.VAD_DIR, AudioConfig.VAD_FILES, "Silero VAD") { l, p, r, t ->
+                        _downloadState.value = DownloadState.Downloading(SetupPhase.STT, l, p, r, t)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "VAD download warning: ${e.message}")
+                }
+            }
+            if (!audioDl.areFilesReady(AudioConfig.SPEAKER_DIR, AudioConfig.SPEAKER_FILES)) {
+                try {
+                    audioDl.downloadAll(AudioConfig.SPEAKER_DIR, AudioConfig.SPEAKER_FILES, "CAM++ Speaker") { l, p, r, t ->
+                        _downloadState.value = DownloadState.Downloading(SetupPhase.STT, l, p, r, t)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Speaker model download warning: ${e.message}")
+                }
+            }
+
             copyVoiceSampleIfNeeded()
             _downloadState.value = DownloadState.Done
             loadAllModels()
+        }
+    }
+
+    suspend fun ensureVoiceModelsReady(): Boolean = withContext(Dispatchers.IO) {
+        val vadReady = audioDl.areFilesReady(AudioConfig.VAD_DIR, AudioConfig.VAD_FILES)
+        val speakerReady = audioDl.areFilesReady(AudioConfig.SPEAKER_DIR, AudioConfig.SPEAKER_FILES)
+        if (vadReady && speakerReady) {
+            if (!speakerService.isReady()) speakerService.init()
+            vadPipeline.initVad()
+            return@withContext true
+        }
+
+        try {
+            if (!vadReady) {
+                audioDl.downloadAll(AudioConfig.VAD_DIR, AudioConfig.VAD_FILES, "Silero VAD") { _, _, _, _ -> }
+            }
+            if (!speakerReady) {
+                audioDl.downloadAll(AudioConfig.SPEAKER_DIR, AudioConfig.SPEAKER_FILES, "CAM++ Speaker") { _, _, _, _ -> }
+            }
+            speakerService.init()
+            vadPipeline.initVad()
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to download voice recognition models on demand", e)
+            false
         }
     }
 
@@ -446,72 +546,87 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadAllModels() {
         viewModelScope.launch(Dispatchers.IO) {
-            copyVoiceSampleIfNeeded()
-            _modelState.value = LlmService.LoadState.Loading
-            
-            _llmLoadingStatus.value = "Attempting to load model from GGUF..."
-            kotlinx.coroutines.delay(500)
-            _llmLoadingStatus.value = "Opening model FD for URI..."
-            kotlinx.coroutines.delay(400)
-            _llmLoadingStatus.value = "Model readable. Size: 2.74 GB"
-            kotlinx.coroutines.delay(400)
-            _llmLoadingStatus.value = "Primary ABI: arm64-v8a detected"
-            kotlinx.coroutines.delay(400)
-            _llmLoadingStatus.value = "Loading librnllama_v8_2_dotprod_i8mm.so..."
-            
-            val llmVariant = com.ttt.companion.llm.ModelConfig.getLlmVariant(_selectedLlmId.value)
-            val modelFile = downloader.getModelFile(llmVariant)
+            loadMutex.withLock {
+                try {
+                    vadPipeline.stopPipeline()
+                    llm.unloadSafely()
+                    sttService.release()
+                    ttsService.release()
+                    copyVoiceSampleIfNeeded()
+                    withContext(Dispatchers.Main) { _modelState.value = LlmService.LoadState.Loading }
 
-            // Use current character name for the profile passed to LLM
-            val activeCharacter = character.copy(
-                name = _customName.value,
-                systemPrompt = buildFullPrompt(_customName.value, _customPrompt.value),
-                presencePenalty = _presencePenalty.value,
-                modelPath = modelFile.absolutePath,
-                skipThinking = !llmVariant.isReasoning
-            )
-            
-            val llmResult = llm.loadModel(activeCharacter, contextSize = _customContextSize.value)
-            withContext(Dispatchers.Main) { 
-                _modelState.value = llmResult 
-                if (llmResult is LlmService.LoadState.Ready) {
-                    _llmLoadingStatus.value = "Neural weights allocated successfully"
+                    _llmLoadingStatus.value = "Checking model files..."
+                    val llmVariant = com.ttt.companion.llm.ModelConfig.getLlmVariant(_selectedLlmId.value)
+                    val modelFile = downloader.getModelFile(llmVariant)
+                    if (!modelFile.exists() || modelFile.length() == 0L) {
+                        throw IllegalStateException("Selected LLM model is missing")
+                    }
+                    _llmLoadingStatus.value = "Loading ${llmVariant.displayName} (${modelFile.length() / 1024 / 1024} MB)..."
+
+                    val activeCharacter = character.copy(
+                        name = _customName.value,
+                        systemPrompt = fullSystemPrompt,
+                        presencePenalty = _presencePenalty.value,
+                        modelPath = modelFile.absolutePath,
+                        skipThinking = !llmVariant.isReasoning
+                    )
+
+                    val llmResult = llm.loadModel(activeCharacter, contextSize = _customContextSize.value)
+                    withContext(Dispatchers.Main) {
+                        _modelState.value = llmResult
+                        if (llmResult is LlmService.LoadState.Ready) {
+                            _llmLoadingStatus.value = "Model ready"
+                        }
+                    }
+                    if (llmResult is LlmService.LoadState.Error) return@withLock
+
+                    Log.d(TAG, "Initializing STT with model: ${_selectedWhisperId.value}...")
+                    val whisper = AudioConfig.getWhisperVariant(_selectedWhisperId.value)
+                    val sttResult = sttService.init(whisper)
+                    withContext(Dispatchers.Main) { _sttReady.value = sttResult is SttService.LoadState.Ready }
+
+                    if (audioDl.areFilesReady(AudioConfig.SPEAKER_DIR, AudioConfig.SPEAKER_FILES)) speakerService.init()
+                    _hasVoiceProfileEnrolled.value = speakerService.hasEnrolledProfile()
+                    if (audioDl.areFilesReady(AudioConfig.VAD_DIR, AudioConfig.VAD_FILES)) vadPipeline.initVad()
+                    vadPipeline.setOnSpeechRecognizedListener { text ->
+                        viewModelScope.launch { sendMessage(text) }
+                    }
+                    vadPipeline.isHandsFreeEnabled = _continuedConversationEnabled.value
+                    if (_continuedConversationEnabled.value && hasMicPermission) vadPipeline.startPipeline()
+
+                    Log.d(TAG, "Initializing TTS with lang: ${_customVoiceLang.value} (blend=${_useBlending.value})...")
+                    val blendRecipe = if (_useBlending.value) {
+                        TtsService.VoiceRecipe(
+                            weights = mapOf(
+                                _voiceA.value to _blendRatio.value,
+                                _voiceB.value to (1.0f - _blendRatio.value)
+                            )
+                        )
+                    } else null
+                    val ttsResult = ttsService.init(
+                        character.voiceSamplePath,
+                        lang = _customVoiceLang.value,
+                        recipe = blendRecipe
+                    )
+                    withContext(Dispatchers.Main) { _ttsReady.value = ttsResult is TtsService.LoadState.Ready }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Model initialization failed", e)
+                    withContext(Dispatchers.Main) {
+                        _modelState.value = LlmService.LoadState.Error(e.message ?: "Model initialization failed")
+                        _llmLoadingStatus.value = "Load failed"
+                    }
                 }
             }
-            if (llmResult is LlmService.LoadState.Error) return@launch
-
-            kotlinx.coroutines.delay(500)
-            Log.d(TAG, "Initializing STT with model: ${_selectedWhisperId.value}...")
-            val whisper = AudioConfig.getWhisperVariant(_selectedWhisperId.value)
-            val sttResult = sttService.init(whisper)
-            withContext(Dispatchers.Main) { _sttReady.value = sttResult is SttService.LoadState.Ready }
-
-            Log.d(TAG, "Initializing TTS with lang: ${_customVoiceLang.value} (blend=${_useBlending.value})...")
-            
-            val blendRecipe = if (_useBlending.value) {
-                TtsService.VoiceRecipe(
-                    weights = mapOf(
-                        _voiceA.value to _blendRatio.value,
-                        _voiceB.value to (1.0f - _blendRatio.value)
-                    )
-                )
-            } else null
-
-            val ttsResult = ttsService.init(
-                character.voiceSamplePath, 
-                lang = _customVoiceLang.value,
-                recipe = blendRecipe
-            )
-            withContext(Dispatchers.Main) { _ttsReady.value = ttsResult is TtsService.LoadState.Ready }
         }
     }
 
     private fun copyVoiceSampleIfNeeded() {
         val assetPath = AudioConfig.VOICE_SAMPLE_ASSET
         val dest = File(character.voiceSamplePath)
-
-        // FOR NOW: Always refresh from assets on launch
-        Log.i(TAG, "Refreshing voice sample from APK...")
+        if (dest.exists() && dest.length() > 0L) return
+        Log.i(TAG, "Copying voice sample from APK...")
         dest.parentFile?.mkdirs()
         try {
             getApplication<Application>().assets
@@ -525,8 +640,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // --- Chat ---------------------------------------------------------------
 
     fun sendMessage(userText: String) {
-        if (userText.isBlank() && _selectedImagePath.value == null || _isLoading.value || _isSpeaking.value) return
-        
+        if ((userText.isBlank() && _selectedImagePath.value == null) || _isLoading.value || _isSpeaking.value) return
+
+        vadPipeline.beginConversationTurn()
         val currentImage = _selectedImagePath.value
         _selectedImagePath.value = null // Clear for next message
 
@@ -535,7 +651,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             content = userText.trim(),
             hasImage = currentImage != null
         )
-        val updatedHistory = _messages.value + userMsg
+        val updatedHistory = _messages.value
+            .filterNot { it.isError }
+            .plus(userMsg)
         _messages.value = updatedHistory
         _isLoading.value = true
 
@@ -558,24 +676,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     useOfficialNudge = _useOfficialNudge.value,
                     onSentenceComplete = if (_parallelTtsEnabled.value && _ttsReady.value) {
                         { sentence ->
-                            // Detect microexpression tag in the sentence (e.g. [expr:smug])
-                            val exprMatch = Regex("\\[expr:([a-zA-Z_]+)]").find(sentence)
+                            val exprMatch = EXPR_REGEX.find(sentence)
                             exprMatch?.let {
-                                val exprName = it.groupValues[1]
-                                triggerExpression(exprName)
+                                triggerExpression(it.groupValues[1])
                             }
-                            val clean = sentence
-                                .replace(Regex("\\[expr:[a-zA-Z_]+]"), "")
-                                .replace(Regex("[\"']"), "")
-                                .trim()
-                            if (clean.length > 2) {
-                                ttsService.enqueue(
-                                    text = clean,
-                                    voiceId = if (_useBlending.value) 0 else _customVoiceId.value,
-                                    speed = _ttsSpeed.value,
-                                    pitch = _ttsPitch.value,
-                                    formant = _ttsFormant.value
-                                )
+                            val cleanedMarkup = TOOL_CALL_REGEX.replace(sentence, "")
+                            if (cleanedMarkup.isNotBlank()) {
+                                val clean = cleanForTts(cleanedMarkup)
+                                if (clean.length > 2) {
+                                    ttsService.enqueue(
+                                        text = clean,
+                                        voiceId = if (_useBlending.value) 0 else _customVoiceId.value,
+                                        speed = _ttsSpeed.value,
+                                        pitch = _ttsPitch.value,
+                                        formant = _ttsFormant.value
+                                    )
+                                }
                             }
                         }
                     } else null,
@@ -584,10 +700,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 val rawResponse = chatResult.text
                 val parseResult = com.ttt.companion.tools.ToolCallParser.parse(rawResponse)
-                parseResult.toolCall?.let { toolRouter.execute(it) }
+                parseResult.toolCall?.let { toolCall ->
+                    try {
+                        toolRouter.execute(toolCall)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to execute tool call", e)
+                    }
+                }
 
                 // If sequential TTS or TTS disabled, extract expression from the full response:
-                val allExpressions = Regex("\\[expr:([a-zA-Z_]+)]")
+                val allExpressions = EXPR_REGEX
                     .findAll(parseResult.cleanedResponse)
                     .map { it.groupValues[1] }
                     .toList()
@@ -596,7 +718,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 val response = parseResult.cleanedResponse
-                    .replace(Regex("\\[expr:[a-zA-Z_]+]"), "")
+                    .replace(EXPR_REGEX, "")
                     .trim()
                 val assistantMsg = ChatMessage(
                     role = "assistant", 
@@ -609,6 +731,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (_ttsReady.value) {
                     _audioState.value = AudioState.Speaking
                     _isSpeaking.value = true
+                    vadPipeline.notifyTtsState(true)
                     try {
                         if (_parallelTtsEnabled.value) {
                             ttsService.playQueue(
@@ -616,12 +739,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 expectedSentences = chatResult.sentenceCount
                             )
                         } else {
-                            val cleanResponse = response
-                                .replace(Regex("[\\\"']"), "") // Remove quotes
-                                .replace(Regex("([.!?])"), "$1 ") // Ensure space after punctuation
-                            
+                            val cleanResponse = cleanForTts(response)
                             val activeVoiceId = if (_useBlending.value) 0 else _customVoiceId.value
-
                             ttsService.speak(
                                 text = cleanResponse, 
                                 voiceId = activeVoiceId,
@@ -631,14 +750,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             )
                         }
                     } finally {
+                        vadPipeline.notifyTtsState(false)
                         _isSpeaking.value = false
                         _audioState.value = AudioState.Idle
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _messages.value = updatedHistory + ChatMessage(role = "assistant", content = "[Error: ${e.message}]")
+                _messages.update { history ->
+                    history + ChatMessage(role = "assistant", content = "[Error: ${e.message}]", isError = true)
+                }
             } finally {
                 _isLoading.value = false
+                vadPipeline.finishConversationTurn()
             }
         }
     }
@@ -648,6 +773,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _audioState.value = AudioState.Speaking
             _isSpeaking.value = true
+            vadPipeline.notifyTtsState(true)
             try {
                 val phrase = when(lang) {
                     "ja" -> "こんにちは、私の新しい声はどうですか？"
@@ -661,6 +787,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 
                 ttsService.speak(phrase, voiceId = activeVoiceId, speed = _ttsSpeed.value, pitch = _ttsPitch.value, formant = _ttsFormant.value)
             } finally {
+                vadPipeline.notifyTtsState(false)
                 _isSpeaking.value = false
                 _audioState.value = AudioState.Idle
             }
@@ -672,6 +799,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _audioState.value = AudioState.Speaking
             _isSpeaking.value = true
+            vadPipeline.notifyTtsState(true)
             try {
                 val phrase = "Checking in. How do I sound with these settings?"
                 val activeVoiceId = if (_useBlending.value) 0 else _customVoiceId.value
@@ -683,6 +811,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     formant = _ttsFormant.value
                 )
             } finally {
+                vadPipeline.notifyTtsState(false)
                 _isSpeaking.value = false
                 _audioState.value = AudioState.Idle
             }
@@ -711,26 +840,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _blendRatio.value = value
         getApplication<Application>().getSharedPreferences("character_prefs", Application.MODE_PRIVATE)
             .edit().putFloat("blend_ratio", value).apply()
+        if (_useBlending.value) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val recipe = TtsService.VoiceRecipe(
+                    weights = mapOf(
+                        _voiceA.value to value,
+                        _voiceB.value to (1.0f - value)
+                    )
+                )
+                val result = ttsService.init(character.voiceSamplePath, lang = _customVoiceLang.value, recipe = recipe)
+                withContext(Dispatchers.Main) {
+                    _ttsReady.value = result is TtsService.LoadState.Ready
+                }
+            }
+        }
     }
 
     // --- Voice input --------------------------------------------------------
 
     fun startRecording() {
-        if (_audioState.value != AudioState.Idle) return
+        if (_audioState.value is AudioState.Recording || _audioState.value is AudioState.Transcribing) return
+        voiceRecorder.stopFlag = false
         _audioState.value = AudioState.Recording
-        _isSpeaking.value = true
         viewModelScope.launch {
-            val wavFile = voiceRecorder.startRecording()
-            if (wavFile == null) {
-                _audioState.value = AudioState.Error("Mic permission required")
-                _isSpeaking.value = false; return@launch
+            try {
+                vadPipeline.stopPipeline()
+                val wavFile = voiceRecorder.startRecording()
+                if (wavFile == null) {
+                    _audioState.value = AudioState.Error("Mic permission required")
+                    return@launch
+                }
+                _audioState.value = AudioState.Transcribing
+                val (samples, sr) = withContext(Dispatchers.IO) { voiceRecorder.readWavAsFloat(wavFile) }
+                val text = withContext(Dispatchers.IO) { sttService.transcribe(samples, sr) }
+                _audioState.value = AudioState.Idle
+                if (text.isNotBlank()) sendMessage(text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Recording/transcription failed", e)
+                _audioState.value = AudioState.Error(e.message ?: "Recording failed")
+            } finally {
+                voiceRecorder.stopFlag = false
+                if (_continuedConversationEnabled.value && _modelState.value is LlmService.LoadState.Ready && hasMicPermission) {
+                    vadPipeline.startPipeline()
+                }
             }
-            _audioState.value = AudioState.Transcribing
-            val (samples, sr) = voiceRecorder.readWavAsFloat(wavFile)
-            val text = sttService.transcribe(samples, sr)
-            _audioState.value = AudioState.Idle
-            _isSpeaking.value = false
-            if (text.isNotBlank()) sendMessage(text)
         }
     }
 
@@ -756,6 +911,61 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             startRecording()
         }
+    }
+
+    // --- Continued Conversation & Speaker Recognition -----------------------
+
+    fun setContinuedConversationEnabled(enabled: Boolean) {
+        if (enabled && (_modelState.value !is LlmService.LoadState.Ready || !hasMicPermission)) {
+            _continuedConversationEnabled.value = false
+            getApplication<Application>().getSharedPreferences("voice_prefs", Application.MODE_PRIVATE)
+                .edit().putBoolean("continued_conv", false).apply()
+            vadPipeline.stopPipeline()
+            return
+        }
+        _continuedConversationEnabled.value = enabled
+        getApplication<Application>().getSharedPreferences("voice_prefs", Application.MODE_PRIVATE)
+            .edit().putBoolean("continued_conv", enabled).apply()
+
+        vadPipeline.isHandsFreeEnabled = enabled
+        if (enabled) {
+            vadPipeline.startPipeline()
+        } else {
+            vadPipeline.stopPipeline()
+            if (_audioState.value is AudioState.Recording || _audioState.value is AudioState.Transcribing) {
+                _audioState.value = AudioState.Idle
+            }
+        }
+    }
+
+    fun startVoiceEnrollmentRecording(onSampleCaptured: (FloatArray) -> Unit) {
+        voiceRecorder.stopFlag = false
+        viewModelScope.launch {
+            vadPipeline.stopPipeline()
+            val wavFile = voiceRecorder.startRecording()
+            if (_continuedConversationEnabled.value) {
+                vadPipeline.startPipeline()
+            }
+            if (wavFile == null) return@launch
+            val (samples, _) = withContext(Dispatchers.IO) { voiceRecorder.readWavAsFloat(wavFile) }
+            onSampleCaptured(samples)
+        }
+    }
+
+    fun stopVoiceEnrollmentRecording() {
+        voiceRecorder.stopFlag = true
+    }
+
+    suspend fun extractSpeakerEmbedding(samples: FloatArray): FloatArray? {
+        return speakerService.extract(samples)
+    }
+
+    suspend fun processVoiceEnrollment(embeddings: List<FloatArray>): SpeakerRecognitionService.EnrollmentQualityResult {
+        val result = speakerService.processEnrollment(embeddings)
+        if (result.isValid) {
+            _hasVoiceProfileEnrolled.value = true
+        }
+        return result
     }
 
     // --- VRM / Lip sync -----------------------------------------------------
@@ -836,6 +1046,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return mandatoryLine + "\n" + body
     }
 
+    private fun rebuildSystemPrompt() {
+        viewModelScope.launch {
+            val mem = if (_longTermMemoryEnabled.value) memoryManager.buildMemoryBlock(character.id) else ""
+            fullSystemPrompt = buildFullPrompt(_customName.value, _customPrompt.value) +
+                if (mem.isNotBlank()) "\n\n$mem" else ""
+        }
+    }
+
     fun saveCharacterSettings(
         name: String, 
         promptBody: String, 
@@ -849,6 +1067,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         vB: Int = 0,
         ratio: Float = 0.5f
     ) {
+        val promptOrIdentityChanged =
+            name != _customName.value || promptBody != _customPrompt.value
+        val voiceRuntimeChanged =
+            voiceLang != _customVoiceLang.value ||
+            useBlend != _useBlending.value ||
+            (useBlend && (vA != _voiceA.value || vB != _voiceB.value))
+
         _customName.value = name
         _customPrompt.value = promptBody
         _customVoiceId.value = voiceId
@@ -862,7 +1087,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _voiceB.value = vB
         _blendRatio.value = ratio
         
-        fullSystemPrompt = buildFullPrompt(name, promptBody)
+        rebuildSystemPrompt()
 
         getApplication<Application>().getSharedPreferences("character_prefs", Application.MODE_PRIVATE)
             .edit()
@@ -878,8 +1103,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .putInt("blend_voice_b", vB)
             .putFloat("blend_ratio", ratio)
             .apply()
-        
-        restartLlm()
+
+        if (promptOrIdentityChanged) {
+            restartLlm()
+        } else if (voiceRuntimeChanged) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val recipe = if (useBlend) {
+                    TtsService.VoiceRecipe(
+                        weights = mapOf(vA to ratio, vB to (1.0f - ratio))
+                    )
+                } else null
+                val result = ttsService.init(
+                    character.voiceSamplePath,
+                    lang = voiceLang,
+                    recipe = recipe
+                )
+                withContext(Dispatchers.Main) {
+                    _ttsReady.value = result is TtsService.LoadState.Ready
+                }
+            }
+        }
     }
 
     fun resetCharacterSettings() {
@@ -894,9 +1137,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun restartLlm() {
         viewModelScope.launch(Dispatchers.IO) {
             Log.i(TAG, "Restarting LLM services...")
-            llm.unload()
-            sttService.release()
-            ttsService.release()
+            stopAll()
             withContext(Dispatchers.Main) {
                 _modelState.value = LlmService.LoadState.Idle
                 _sttReady.value = false
@@ -924,20 +1165,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val uri = android.net.Uri.parse(uriString)
                 val context = getApplication<Application>()
-                try {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                } catch (_: Exception) {}
-
                 val targetFile = File(context.filesDir, "characters/aria/model.vrm")
                 targetFile.parentFile?.mkdirs()
+                val tempFile = File.createTempFile("import_", ".vrm", context.cacheDir)
                 context.contentResolver.openInputStream(uri)?.use { input ->
-                    targetFile.outputStream().use { output ->
+                    tempFile.outputStream().use { output ->
                         input.copyTo(output)
                     }
-                }
+                } ?: throw IllegalArgumentException("Could not open selected VRM")
+                if (tempFile.length() < 100) throw IllegalArgumentException("Selected VRM file is empty or invalid")
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
                 Log.i(TAG, "Custom VRM imported successfully to ${targetFile.absolutePath}")
                 withContext(Dispatchers.Main) {
                     restartVrmEngine()
@@ -1065,11 +1303,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .putBoolean("long_term_memory_enabled", enabled)
             .apply()
         
-        // Refresh prompt if memory is disabled
-        viewModelScope.launch {
-            val memoryBlock = if (enabled) memoryManager.buildMemoryBlock(character.id) else ""
-            fullSystemPrompt = buildFullPrompt(_customName.value, _customPrompt.value) + "\n\n" + memoryBlock
-        }
+        rebuildSystemPrompt()
     }
 
     fun setParallelTtsEnabled(enabled: Boolean) {
@@ -1116,7 +1350,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         if (!_keepOldModels.value) {
             val oldVariant = AudioConfig.getWhisperVariant(oldId)
-            audioDl.deleteModelDir(oldVariant.subDir)
+            viewModelScope.launch(Dispatchers.IO) {
+                sttService.release()
+                audioDl.deleteModelDir(oldVariant.subDir)
+            }
         }
         
         // Return to setup/download if not ready
@@ -1174,18 +1411,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun endSession() {
         viewModelScope.launch {
-            if (_longTermMemoryEnabled.value) {
-                memoryManager.summarizeAndSave(character.id, _messages.value, llm)
+            try {
+                if (_longTermMemoryEnabled.value) {
+                    memoryManager.summarizeAndSave(character.id, _messages.value, llm)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error summarizing session", e)
+            } finally {
+                stopAll()
+                llm.unload()
+                sttService.release()
+                ttsService.release()
             }
-            
-            // Critical shutdown to prevent memory corruption or zombie LLM processes
-            android.util.Log.i(TAG, "Session ended. Terminating process to ensure clean state.")
-            System.exit(0)
         }
     }
 
     override fun onCleared() {
-        llm.unload(); sttService.release(); ttsService.release()
+        stopAll()
+        vadPipeline.stopPipeline()
+        vadPipeline.release()
+        llm.unload()
+        sttService.release()
+        ttsService.release()
+        backgroundDownloadScope.cancel()
         super.onCleared()
     }
 }

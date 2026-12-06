@@ -44,6 +44,76 @@ fun SettingsScreen(viewModel: MainViewModel) {
     val useSystemPromptCache by viewModel.useSystemPromptCache.collectAsStateWithLifecycle()
     val visionResolution by viewModel.visionResolution.collectAsStateWithLifecycle()
     val environmentBrightness by viewModel.environmentBrightness.collectAsStateWithLifecycle()
+    val continuedConversationEnabled by viewModel.continuedConversationEnabled.collectAsStateWithLifecycle()
+    val hasVoiceProfile by viewModel.hasVoiceProfileEnrolled.collectAsStateWithLifecycle()
+
+    var showExperimentalDialog by remember { mutableStateOf(false) }
+    var showTrainingRequiredDialog by remember { mutableStateOf(false) }
+
+    if (showTrainingRequiredDialog) {
+        AlertDialog(
+            onDismissRequest = { showTrainingRequiredDialog = false },
+            title = { Text("Voice Profile Required", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "You must complete Voice Profile Training before enabling hands-free Continued Conversation mode. This ensures Aria only responds to your voice.",
+                    color = Color.LightGray
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showTrainingRequiredDialog = false
+                        viewModel.setScreen(MainViewModel.Screen.USER)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6699FF))
+                ) {
+                    Text("Go to Voice Training")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTrainingRequiredDialog = false }) {
+                    Text("Cancel", color = Color.Gray)
+                }
+            },
+            containerColor = Color(0xFF22223B)
+        )
+    }
+
+    if (showExperimentalDialog) {
+        AlertDialog(
+            onDismissRequest = { showExperimentalDialog = false },
+            title = { Text("Experimental Feature Warning", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Hey, this feature is experimental, might not work well or how you expect it to, and there might be false positives. We apologize in advance. Do you still want to proceed?",
+                    color = Color.LightGray
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showExperimentalDialog = false
+                        viewModel.setContinuedConversationEnabled(true)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6699FF))
+                ) {
+                    Text("Yes, Proceed")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showExperimentalDialog = false
+                        viewModel.setContinuedConversationEnabled(false)
+                    }
+                ) {
+                    Text("No, Cancel", color = Color.Gray)
+                }
+            },
+            containerColor = Color(0xFF22223B)
+        )
+    }
 
     SettingsScreenContent(
         contextSize = contextSize,
@@ -62,6 +132,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
         useSystemPromptCache = useSystemPromptCache,
         visionResolution = visionResolution,
         environmentBrightness = environmentBrightness,
+        continuedConversationEnabled = continuedConversationEnabled,
         onBackClick = { viewModel.setScreen(MainViewModel.Screen.VRM) },
         onRestartLlmClick = { viewModel.restartLlm() },
         onRestartVrmClick = { viewModel.restartVrmEngine() },
@@ -81,7 +152,18 @@ fun SettingsScreen(viewModel: MainViewModel) {
         onToggleParallelTts = { viewModel.setParallelTtsEnabled(it) },
         onToggleSystemPromptCache = { viewModel.setUseSystemPromptCache(it) },
         onVisionResolutionChange = { viewModel.setVisionResolution(it.toInt()) },
-        onEnvironmentBrightnessChange = { viewModel.setEnvironmentBrightness(it) }
+        onEnvironmentBrightnessChange = { viewModel.setEnvironmentBrightness(it) },
+        onToggleContinuedConversation = { requested ->
+            if (requested) {
+                if (!hasVoiceProfile) {
+                    showTrainingRequiredDialog = true
+                } else {
+                    showExperimentalDialog = true
+                }
+            } else {
+                viewModel.setContinuedConversationEnabled(false)
+            }
+        }
     )
 }
 
@@ -104,6 +186,7 @@ fun SettingsScreenContent(
     useSystemPromptCache: Boolean,
     visionResolution: Int,
     environmentBrightness: Float,
+    continuedConversationEnabled: Boolean,
     onBackClick: () -> Unit,
     onRestartLlmClick: () -> Unit,
     onRestartVrmClick: () -> Unit,
@@ -123,7 +206,8 @@ fun SettingsScreenContent(
     onToggleParallelTts: (Boolean) -> Unit,
     onToggleSystemPromptCache: (Boolean) -> Unit,
     onVisionResolutionChange: (Float) -> Unit,
-    onEnvironmentBrightnessChange: (Float) -> Unit
+    onEnvironmentBrightnessChange: (Float) -> Unit,
+    onToggleContinuedConversation: (Boolean) -> Unit
 ) {
     var localContextSize by remember(contextSize) { mutableIntStateOf(contextSize) }
 
@@ -322,6 +406,13 @@ fun SettingsScreenContent(
             }
 
             SettingsSection(title = "Experimental") {
+                ToggleOption(
+                    title = "Continued Conversation Mode",
+                    subtitle = "Hands-free continuous speech input with VAD endpointing and pre-roll ring buffer.",
+                    checked = continuedConversationEnabled,
+                    onCheckedChange = onToggleContinuedConversation
+                )
+
                 ToggleOption(
                     title = "Long-Term Memory",
                     subtitle = "Enable the vector database system to save facts across sessions.",

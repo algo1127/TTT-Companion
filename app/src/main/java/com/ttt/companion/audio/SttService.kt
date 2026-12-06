@@ -88,19 +88,31 @@ class SttService(private val context: Context) {
                 Log.e(TAG, "transcribe() called before init()")
                 return@withContext ""
             }
+            if (samples.isEmpty()) return@withContext ""
             try {
-                val stream = r.createStream()
-                stream.acceptWaveform(samples = samples, sampleRate = sampleRate)
-                r.decode(stream)
-                val text = r.getResult(stream).text.trim()
-                stream.release()
-                Log.i(TAG, "STT result: \"$text\"")
-                text
+                synchronized(this@SttService) {
+                    val stream = r.createStream()
+                    stream.acceptWaveform(samples = samples, sampleRate = sampleRate)
+                    r.decode(stream)
+                    val text = r.getResult(stream).text.trim()
+                    stream.release()
+                    Log.i(TAG, "STT result: \"$text\"")
+                    text
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "STT transcription error", e)
                 ""
             }
         }
+
+    fun isHallucination(text: String): Boolean {
+        val lower = text.lowercase().trim()
+        val hallucinations = listOf(
+            "you", "thank you.", "thank you", "subtitles by",
+            "thank you for watching", "bye.", "subscribe", "[blank_audio]"
+        )
+        return hallucinations.any { lower == it || lower.startsWith(it) }
+    }
 
     fun release() {
         recognizer?.release()

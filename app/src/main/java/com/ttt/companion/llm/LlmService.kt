@@ -9,12 +9,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class LlmService(private val context: Context) {
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var engine: LlmEngine
     private val vectorMemory = com.ttt.companion.memory.VectorMemoryManager(context)
+    private val nativeMutex = Mutex()
 
     val engineName: String get() = engine.engineName
     val computeUnit: String get() = engine.computeUnit
@@ -47,10 +50,12 @@ class LlmService(private val context: Context) {
     }
 
     suspend fun loadModel(profile: CharacterProfile, contextSize: Int = 2048): LoadState {
-        Log.d("LlmService", "Loading model via engine: ${engine::class.simpleName}")
-        lastProfile = profile
-        lastContextSize = contextSize
-        return engine.loadModel(profile, contextSize)
+        return nativeMutex.withLock {
+            Log.d("LlmService", "Loading model via engine: ${engine::class.simpleName}")
+            lastProfile = profile
+            lastContextSize = contextSize
+            engine.loadModel(profile, contextSize)
+        }
     }
 
     fun unload() {
@@ -58,10 +63,18 @@ class LlmService(private val context: Context) {
         // We keep lastProfile so we can reload it after the Architect finishes
     }
 
+    suspend fun unloadSafely() {
+        nativeMutex.withLock {
+            engine.unload()
+        }
+    }
+
     suspend fun reloadLastModel(): LoadState {
-        val profile = lastProfile ?: return LoadState.Idle
-        Log.i("LlmService", "Reloading last model: ${profile.name}")
-        return engine.loadModel(profile, lastContextSize)
+        return nativeMutex.withLock {
+            val profile = lastProfile ?: return@withLock LoadState.Idle
+            Log.i("LlmService", "Reloading last model: ${profile.name}")
+            engine.loadModel(profile, lastContextSize)
+        }
     }
 
     fun stop() {
@@ -91,6 +104,36 @@ class LlmService(private val context: Context) {
         onSentenceComplete: (suspend (String) -> Unit)? = null,
         imagePath: String? = null,
         maxImageDim: Int = 512
+    ): ChatResult = nativeMutex.withLock {
+        chatLocked(
+            history = history,
+            systemPrompt = systemPrompt,
+            characterId = characterId,
+            userName = userName,
+            forceCpu = forceCpu,
+            forceReasoning = forceReasoning,
+            reasoningThreshold = reasoningThreshold,
+            nudgeType = nudgeType,
+            useOfficialNudge = useOfficialNudge,
+            onSentenceComplete = onSentenceComplete,
+            imagePath = imagePath,
+            maxImageDim = maxImageDim
+        )
+    }
+
+    private suspend fun chatLocked(
+        history: List<ChatMessage>,
+        systemPrompt: String,
+        characterId: String,
+        userName: String,
+        forceCpu: Boolean,
+        forceReasoning: Boolean,
+        reasoningThreshold: Int,
+        nudgeType: NudgeType,
+        useOfficialNudge: Boolean,
+        onSentenceComplete: (suspend (String) -> Unit)?,
+        imagePath: String?,
+        maxImageDim: Int
     ): ChatResult {
         // Long-Term Memory Retrieval
         val memoryEnabled = context.getSharedPreferences("llm_prefs", Context.MODE_PRIVATE)
@@ -435,7 +478,7 @@ class LlmService(private val context: Context) {
                 engine.unload()
                 engine = getEngine(forceCpu = true)
                 lastProfile?.let { engine.loadModel(it, lastContextSize) }
-                return chat(
+                return chatLocked(
                     history = history,
                     systemPrompt = systemPrompt,
                     characterId = characterId,

@@ -4,7 +4,8 @@ data class ChatMessage(
     val role: String,    // "user" | "assistant" | "system"
     val content: String,
     val performanceStats: PerformanceStats? = null,
-    val hasImage: Boolean = false
+    val hasImage: Boolean = false,
+    val isError: Boolean = false
 )
 
 data class PerformanceStats(

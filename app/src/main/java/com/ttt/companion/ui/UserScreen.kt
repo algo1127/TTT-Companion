@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -120,6 +121,69 @@ fun UserScreen(viewModel: MainViewModel, onBackClick: () -> Unit) {
                 Text("SAVE PROFILE", fontWeight = FontWeight.Bold)
             }
             
+            Spacer(Modifier.height(32.dp))
+
+            // --- Voice Recognition Training Section -----------------------------
+            Text(
+                "SPEAKER RECOGNITION",
+                color = Color(0xFF6699FF),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Start
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            val hasVoiceProfile by viewModel.hasVoiceProfileEnrolled.collectAsStateWithLifecycle()
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { viewModel.setScreen(MainViewModel.Screen.VOICE_ENROLLMENT) },
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF252542)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .background(Color(0xFF6699FF).copy(alpha = 0.2f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Mic,
+                            contentDescription = null,
+                            tint = Color(0xFF6699FF)
+                        )
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Voice Profile Training",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            if (hasVoiceProfile) "Voice profile active (Click to retrain)" else "Not enrolled (Click to train voice profile)",
+                            color = if (hasVoiceProfile) Color(0xFF66FF99) else Color.Gray,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Icon(
+                        Icons.Default.Security,
+                        contentDescription = null,
+                        tint = Color.Gray,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
             Spacer(Modifier.height(48.dp))
 
             // Debug / Memory Section
